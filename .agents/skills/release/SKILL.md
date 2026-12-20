@@ -19,7 +19,7 @@ description: >-
    - Inspect `info.json`:
      - `"name": "step-sequencer"`
      - `"version"` matches the target semantic version (`X.Y.Z`)
-     - `"factorio_version": "2.0"` and accurate `"dependencies"`
+     - `"factorio_version": "2.1"` and accurate `"dependencies"`
    - Verify `changelog.txt` follows Factorio's strict changelog format (`---------------------------------------------------------------------------------------------------`, `Version: X.Y.Z`, `Date: YYYY-MM-DD`, categories like `Features:` / `Bugfixes:`).
    - Confirm `thumbnail.png` (`144×144 px`), `LICENSE`, and `locale/en/step-sequencer.cfg` are present and up to date.
 
