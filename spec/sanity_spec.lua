@@ -1,0 +1,5 @@
+describe("test harness", function()
+  it("runs pure Lua unit tests with busted", function()
+    assert.is_true(true)
+  end)
+end)

@@ -1,0 +1,91 @@
+# Step Sequencer — Functional Specification (v1)
+
+Target Platform: **Factorio 2.0 / Space Age**  
+Mod Name: `step-sequencer`
+
+## 1. Overview & Design Philosophy
+
+The **Step Sequencer** mod introduces a single hardware-inspired circuit entity—an electromechanical **drum sequencer / stepping relay** combinator—that manages ordered multi-stage factory processes over standard Red and Green circuit wires.
+
+- **Single Focused Entity:** One 1×2 combinator entity that fits naturally alongside vanilla Arithmetic, Decider, and Selector combinators.
+- **Index-Only Output:** Emits only the active 1-based step index (`1..N`) on a configurable output signal (default `signal-S`). Downstream vanilla Decider Combinators map step indices to machine controls or multi-signal outputs.
+- **Physical Wiring Aesthetic:** No code editors, assembly VMs, or multi-clause boolean builders inside the sequencer. Complex `AND`/`OR` rules belong in upstream vanilla 2.0 Decider Combinators.
+
+### v1 Non-Goals (Deferred to v2+)
+- No companion entities (Sample-and-Hold Latch, Edge/Pulse Conditioner, Preset Selector).
+- No per-step custom multi-signal outputs ("cam outputs") or wire-selective (Red-only / Green-only) output.
+- No scripting, assembly, or addressable memory.
+- No per-step watchdog timeout columns or `Signal Inactivity` triggers.
+- No interrupt return stack for Global Reset (Global Reset always snaps to Step `1`).
+
+## 2. Entity, Recipe & Progression
+
+- **Base Prototype:** Cloned from `arithmetic-combinator` (1×2 tile footprint, 4-way rotation, alt-mode directional arrows, native hover tooltips, isolated 4-terminal Red/Green input and output connectors).
+- **Physical Properties:** Stack size `50`, health `150`, `1 kW` active electric energy consumption, minable back into the Step Sequencer item.
+- **Tech Tree:** Unlocked with **Circuit network** + **Advanced circuit** prerequisites (alongside the vanilla 2.0 Selector Combinator).
+- **Crafting Recipe:** `2 Advanced circuits + 2 Decider combinators + 5 Copper cables`.
+
+## 3. Functional Behavior
+
+### 3.1 Signals & Lifecycle
+- **Output Signal (`output_signal`):** Quality-aware `SignalID`, defaulting to `signal-S`. Emitted equally to both output terminals (`combinator_output_red` and `combinator_output_green`).
+- **Active Step Index (`current_step`):** Integer `1..N`. When the step table is empty (`N == 0`) or halted, `current_step = 0` and no output signal is emitted.
+- **Step Table (`steps[1..N]`):** Up to `32` ordered steps. Each step has:
+  - `label` *(optional, max 32 chars)*: Cosmetic stage name (e.g., `"Load"`, `"Purge"`).
+  - `trigger` *(optional; `nil` = Hold)*:
+    - **`"circuit"`:** Single comparison `[left_wire] [left_signal] [comparator] [right_constant | right_wire + right_signal]`, supporting `"both"`, `"red"`, and `"green"` wire filters, comparators `=`, `!=`, `>`, `>=`, `<`, `<=`, and quality-aware signals.
+    - **`"time"`:** Real-world duration (seconds/minutes, e.g., `5s`, `2m`), stored as `duration_ticks >= 1` (`60 ticks = 1s`). Advances once `elapsed_ticks >= duration_ticks`.
+    - **`nil` (Hold):** Holds indefinitely until Global Reset fires (or manual advance).
+  - `next_step` *(optional `1..N`; default `nil`)*: Explicit jump target. When `nil`, advances to `i + 1`, or applies `end_behavior` at step `N`.
+- **End-of-Sequence Behavior (`end_behavior`):**
+  - `"loop"` *(default)*: Wraps from step `N` to Step `1` and resets `elapsed_ticks = 0`.
+  - `"halt"` *(one-shot)*: Transitions to `current_step = 0` (output cleared) until Global Reset restarts at Step `1`.
+- **Global Reset (`reset_condition`):** Optional single circuit condition. Overrides normal progression (including from halted state `0`), sets `current_step = 1` (or `0` if `N == 0`), resets `elapsed_ticks = 0`, and holds at Step `1` while continuously true.
+
+### 3.2 Timing Guarantees
+- **Power Guard (`no_power`):** When unpowered, evaluation is skipped and `elapsed_ticks` freezes.
+- **At Most One Transition Per Scan Tick:** Never cascades across multiple steps in a single tick. Every step stays observable for at least one scan interval.
+- **1-Tick Output Latency:** Output changes written during tick `t` are observed by downstream combinators on tick `t + 1` (matching vanilla combinators).
+- **Self-Transitions:** `next_step == current_step` is valid and resets `elapsed_ticks = 0` without changing the output signal.
+- **Scan Interval (`scan_interval`):** Configurable polling rate (`1t / 60 Hz` default; presets `1t`, `5t`, `15t`, `30t`, `60t / 1 Hz`). Higher intervals reduce megabase UPS cost with the trade-off that input pulses shorter than `scan_interval` may be missed and timers resolve on scan boundaries.
+
+## 4. GUI Specification
+
+- **Interception:** Opening a `step-sequencer` intercepts `on_gui_opened`, closes the default arithmetic GUI, and opens a native Factorio 2.0 `frame` assigned to `player.opened` (`E`, `Esc`, click-outside close naturally).
+- **Instant-Apply:** Every edit applies immediately with no Save/Apply button.
+- **Title Bar:** Entity name, live power/state LED (`Working`, `No Power`, `Halted`), and close button.
+- **Global Controls Header (2 rows):**
+  - *Row 1:* Output signal (`choose-elem-button`, quality-aware), End Behavior (`Loop`/`Halt` `switch`), Scan Interval (`drop-down`: `1t`, `5t`, `15t`, `30t`, `60t`), Manual Reset button, Manual Advance button.
+  - *Row 2:* Global Reset inline condition strip (`[R][G] [Left] [Cmp] [Right]`) + clear (`×`) button.
+- **Step Table (`scroll-pane`, up to 32 rows) + `+ Add Step` footer button (disabled at 32):**
+  - Per row: Active LED & index (`#1`..`#N`), Label `textfield` (max 32 chars), Advance Trigger (`Circuit` | `Time` + clear `×` for Hold), `next_step` dropdown (`Next` or `1..N`), and row buttons (`↑`, `↓`, `×`).
+  - Reordering or deleting rows remaps all `next_step` targets automatically; deleting the active step clamps `current_step` to `1` (or `0` if empty) and resets `elapsed_ticks = 0`.
+- **Live Telemetry:** Highlights active row and shows `Active: Step i (Label) | Elapsed: 23.8s` (or `2.4s / 5s` for timed steps) and current output (`S = i` or `Halted`), refreshed every 5–10 ticks without rebuilding widgets.
+
+## 5. Visuals & In-World 8-LED Strip
+
+- **Hardware Aesthetic:** Unpainted weathered dark gunmetal/cast-iron chassis (~`0.92 × 1.45` tiles inside the `1×2` footprint) so it stays distinct from all four colored vanilla combinators, featuring a central brushed-brass cam-pegged drum, copper leaf-spring contacts, toothed ratchet wheel, and 4 wire terminal posts aligned to `arithmetic-combinator` anchors.
+- **8-LED 4-Color-Banked Rail:** Recessed side LEDs illuminated sequentially via a single tinted `rendering.draw_sprite` overlay updated only on step/power changes (all dark when halted or `no_power`):
+  - Steps `1–8`: Green
+  - Steps `9–16`: Blue
+  - Steps `17–24`: Amber
+  - Steps `25–32`: White
+
+## 6. Verification & Acceptance Criteria
+
+- **Functional Matrix:**
+  - `Loop` (`1 -> 2 -> 3 -> 1`) and `Halt` (`3 -> 0` output cleared, restarted by `reset_condition`).
+  - `"circuit"` triggers across Red, Green, Both wires, constant vs. signal-vs-signal, and Space Age quality signals.
+  - `"time"` triggers advancing accurately at configured duration; `nil` holding indefinitely until reset.
+  - Forward, backward, and self `next_step` jumps; no multi-step single-tick cascades; 1-tick output propagation; `no_power` freeze; `next_step` remapping on reorder/delete.
+  - Global Reset priority over active steps and halted state, holding Step `1` while true.
+- **Persistence & Multiplayer:**
+  - Blueprints (live and unbuilt ghosts) isolated by value, starting fresh at Step `1` (or `0` if empty), surviving robot/space-platform revival, Shift-Right/Left copy-paste (live and ghost targets), and `on_entity_cloned`.
+  - Save/load preserves `current_step` and `elapsed_ticks`; removed modded signals sanitized safely without crashing.
+  - Factorio heavy-mode desync check passes.
+- **Performance:** 500 active sequencers (mix of `1t` and `15t–60t`) run `< 0.5 ms/tick` in `show-time-usage` with no GC spikes.
+
+## 7. Open Questions (Pre-Implementation)
+
+- **Time Input Widget Format:** Structured value + unit dropdown (`[ 5 ] [ s v ]`) vs. parsed shorthand text input (`5s`, `2m`).
+- **Mixed Live/Ghost Blueprint Selection:** Confirmed requirement — `on_player_setup_blueprint` must skip overwriting `tags.step_sequencer` on unbuilt ghost entities.

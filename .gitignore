@@ -1,0 +1,23 @@
+# Packaged mod archives and build output
+*.zip
+dist/
+build/
+
+# Blender & Python asset pipeline artifacts
+*.blend1
+*.blend2
+__pycache__/
+*.pyc
+.venv/
+assets/renders/tmp/
+
+# Lua test / coverage artifacts
+luacov.stats.out
+luacov.report.out
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
