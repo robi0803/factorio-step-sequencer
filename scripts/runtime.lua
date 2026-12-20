@@ -1,0 +1,421 @@
+local config_lib = require("scripts.lib.config")
+local evaluator = require("scripts.lib.evaluator")
+local buckets_lib = require("scripts.lib.buckets")
+
+local M = {}
+
+local ENTITY_NAME = "step-sequencer"
+local INTERVAL_LIST = buckets_lib.INTERVAL_LIST
+
+local WIRE_IN_RED = defines.wire_connector_id.combinator_input_red
+local WIRE_IN_GREEN = defines.wire_connector_id.combinator_input_green
+local STATUS_NO_POWER = defines.entity_status.no_power
+
+-- Optional hook registered by GUI module (Milestone 4) to close windows on entity destruction.
+M.on_entity_unregistered = nil
+
+-- Single file-local entity reference + reader to keep on_tick strictly zero-allocation.
+local active_entity
+
+local function read_signal(sig, wire)
+  if wire == "red" then
+    return active_entity.get_signal(sig, WIRE_IN_RED)
+  elseif wire == "green" then
+    return active_entity.get_signal(sig, WIRE_IN_GREEN)
+  else
+    return active_entity.get_signal(sig, WIRE_IN_RED, WIRE_IN_GREEN)
+  end
+end
+
+--- Validates a Factorio 2.0/2.1 SignalID against loaded prototypes (strips removed-mod signals).
+---@param sig table
+---@return boolean
+function M.is_valid_signal(sig)
+  if type(sig) ~= "table" or type(sig.name) ~= "string" then
+    return false
+  end
+  if sig.quality ~= nil then
+    if not (prototypes.quality and prototypes.quality[sig.quality]) then
+      return false
+    end
+  end
+  local sig_type = sig.type or "item"
+  if sig_type == "item" then
+    return prototypes.item[sig.name] ~= nil
+  elseif sig_type == "fluid" then
+    return prototypes.fluid[sig.name] ~= nil
+  elseif sig_type == "virtual" then
+    return prototypes.virtual_signal[sig.name] ~= nil
+  elseif sig_type == "entity" then
+    return prototypes.entity[sig.name] ~= nil
+  elseif sig_type == "recipe" then
+    return prototypes.recipe[sig.name] ~= nil
+  elseif sig_type == "space-location" then
+    return prototypes.space_location ~= nil and prototypes.space_location[sig.name] ~= nil
+  elseif sig_type == "asteroid-chunk" then
+    return prototypes.asteroid_chunk ~= nil and prototypes.asteroid_chunk[sig.name] ~= nil
+  elseif sig_type == "quality" then
+    return prototypes.quality ~= nil and prototypes.quality[sig.name] ~= nil
+  end
+  return false
+end
+
+--- Ensures all top-level storage tables exist.
+function M.ensure_storage()
+  storage.sequencers = storage.sequencers or {}
+  storage.buckets = storage.buckets or buckets_lib.new()
+  storage.open_guis = storage.open_guis or {}
+  storage.destroy_registrations = storage.destroy_registrations or {}
+end
+
+--- Writes the arithmetic-combinator shell output only when dirty or forced.
+---@param entry table
+---@param force boolean|nil
+function M.sync_output(entry, force)
+  if not force and entry.last_emitted_step == entry.current_step then
+    return
+  end
+  local entity = entry.entity
+  if not (entity and entity.valid) then
+    return
+  end
+  local control = entry.control
+  if not (control and control.valid) then
+    control = entity.get_or_create_control_behavior()
+    entry.control = control
+  end
+  if not (control and control.valid) then
+    return
+  end
+
+  local out_sig = entry.config.output_signal
+  if entry.current_step > 0 and out_sig ~= nil then
+    control.parameters = {
+      first_constant = 0,
+      second_constant = entry.current_step,
+      operation = "+",
+      output_signal = out_sig,
+    }
+  else
+    control.parameters = {
+      first_constant = 0,
+      second_constant = 0,
+      operation = "+",
+      output_signal = nil,
+    }
+  end
+  entry.last_emitted_step = entry.current_step
+end
+
+--- Returns the runtime entry for a unit_number, if registered.
+---@param unit_number integer
+---@return table|nil
+function M.get_entry(unit_number)
+  return storage.sequencers and storage.sequencers[unit_number]
+end
+
+--- Updates a sequencer's scan_interval and moves it to the matching bucket.
+---@param entry table
+---@param new_interval integer
+function M.update_scan_interval(entry, new_interval)
+  if not config_lib.ALLOWED_INTERVALS[new_interval] then
+    return
+  end
+  local old_interval = entry.config.scan_interval or 1
+  if old_interval == new_interval then
+    return
+  end
+  entry.config.scan_interval = new_interval
+  if entry.entity and entry.entity.valid then
+    buckets_lib.move(storage.buckets, entry.entity.unit_number, old_interval, new_interval)
+  end
+end
+
+--- Removes a sequencer from storage, buckets, LED rendering, and notifies open GUIs.
+---@param unit_number integer
+function M.unregister_unit_number(unit_number)
+  if not unit_number then
+    return
+  end
+  local entry = storage.sequencers and storage.sequencers[unit_number]
+  if entry then
+    local interval = (entry.config and entry.config.scan_interval) or 1
+    if storage.buckets then
+      buckets_lib.remove(storage.buckets, unit_number, interval)
+    end
+    if entry.led_render_id and entry.led_render_id.valid then
+      entry.led_render_id.destroy()
+    end
+    storage.sequencers[unit_number] = nil
+  end
+  if M.on_entity_unregistered then
+    M.on_entity_unregistered(unit_number)
+  end
+end
+
+--- Registers a newly placed, revived, or cloned step-sequencer entity.
+---@param entity LuaEntity
+---@param raw_config table|nil
+---@param runtime_override table|nil  { current_step, elapsed_ticks }
+---@return table|nil
+function M.register_entity(entity, raw_config, runtime_override)
+  if not (entity and entity.valid and entity.name == ENTITY_NAME) then
+    return nil
+  end
+  M.ensure_storage()
+
+  local unit_number = entity.unit_number
+  if storage.sequencers[unit_number] then
+    M.unregister_unit_number(unit_number)
+  end
+
+  local cfg = config_lib.migrate_and_sanitize_config(raw_config, M.is_valid_signal)
+  local control = entity.get_or_create_control_behavior()
+  local step_count = #cfg.steps
+
+  local current_step = (step_count > 0) and 1 or 0
+  local elapsed_ticks = 0
+  if runtime_override then
+    local cs = runtime_override.current_step
+    if type(cs) == "number" and cs >= 0 and cs <= step_count then
+      current_step = cs
+    end
+    local et = runtime_override.elapsed_ticks
+    if type(et) == "number" and et >= 0 then
+      elapsed_ticks = et
+    end
+  end
+
+  local entry = {
+    entity = entity,
+    control = control,
+    config = cfg,
+    current_step = current_step,
+    elapsed_ticks = elapsed_ticks,
+    last_emitted_step = nil,
+    led_render_id = nil,
+  }
+
+  storage.sequencers[unit_number] = entry
+  buckets_lib.add(storage.buckets, unit_number, cfg.scan_interval)
+
+  local reg_num = script.register_on_object_destroyed(entity)
+  storage.destroy_registrations[reg_num] = unit_number
+
+  M.sync_output(entry, true)
+  return entry
+end
+
+--- Hot-path tick handler: iterates only active interval sub-buckets.
+---@param event EventData.on_tick
+function M.on_tick(event)
+  local sequencers = storage.sequencers
+  local buckets = storage.buckets
+  if not (sequencers and buckets) then
+    return
+  end
+
+  local tick = event.tick
+  for i = 1, #INTERVAL_LIST do
+    local interval = INTERVAL_LIST[i]
+    local list = buckets_lib.get_active_list(buckets, interval, tick)
+    for j = #list, 1, -1 do
+      local unit_number = list[j]
+      local entry = sequencers[unit_number]
+      if not entry or not entry.entity or not entry.entity.valid then
+        M.unregister_unit_number(unit_number)
+      else
+        active_entity = entry.entity
+        local is_powered = active_entity.status ~= STATUS_NO_POWER
+        local changed = evaluator.evaluate_tick(entry, is_powered, read_signal)
+        if changed then
+          M.sync_output(entry, false)
+        end
+      end
+    end
+  end
+  active_entity = nil
+end
+
+function M.on_built(event)
+  local entity = event.entity or event.destination
+  if not (entity and entity.valid and entity.name == ENTITY_NAME) then
+    return
+  end
+  local tags = event.tags
+  local raw_cfg = tags and tags.step_sequencer or nil
+  M.register_entity(entity, raw_cfg, nil)
+end
+
+function M.on_destroyed(event)
+  local entity = event.entity
+  if entity and entity.valid and entity.name == ENTITY_NAME then
+    M.unregister_unit_number(entity.unit_number)
+  end
+end
+
+function M.on_object_destroyed(event)
+  if not storage.destroy_registrations then
+    return
+  end
+  local reg_num = event.registration_number
+  local unit_number = storage.destroy_registrations[reg_num]
+  if unit_number then
+    storage.destroy_registrations[reg_num] = nil
+    M.unregister_unit_number(unit_number)
+  end
+end
+
+local function resolve_blueprint_target(event)
+  if event.record and event.record.valid and event.record.is_blueprint then
+    return event.record
+  end
+  if event.stack and event.stack.valid_for_read and event.stack.is_blueprint then
+    return event.stack
+  end
+  local player = game.get_player(event.player_index)
+  if not player then
+    return nil
+  end
+  if player.blueprint_to_setup and player.blueprint_to_setup.valid_for_read then
+    return player.blueprint_to_setup
+  end
+  if player.cursor_stack and player.cursor_stack.valid_for_read and player.cursor_stack.is_blueprint then
+    return player.cursor_stack
+  end
+  return nil
+end
+
+function M.on_player_setup_blueprint(event)
+  local mapping = event.mapping and event.mapping.get()
+  if not mapping then
+    return
+  end
+  local bp = resolve_blueprint_target(event)
+  if not bp then
+    return
+  end
+
+  local sequencers = storage.sequencers
+  if not sequencers then
+    return
+  end
+
+  for index, entity in pairs(mapping) do
+    -- Skip unbuilt ghosts so their existing tags.step_sequencer are preserved verbatim.
+    if entity.valid and entity.type ~= "entity-ghost" and entity.name == ENTITY_NAME then
+      local entry = sequencers[entity.unit_number]
+      if entry then
+        local serialized = config_lib.serialize_for_blueprint(entry.config, M.is_valid_signal)
+        bp.set_blueprint_entity_tag(index, "step_sequencer", serialized)
+      end
+    end
+  end
+end
+
+function M.on_entity_settings_pasted(event)
+  local src = event.source
+  local dst = event.destination
+  if not (src and src.valid and dst and dst.valid) then
+    return
+  end
+
+  local raw_cfg
+  if src.name == ENTITY_NAME then
+    local src_entry = M.get_entry(src.unit_number)
+    if not src_entry then
+      return
+    end
+    raw_cfg = src_entry.config
+  elseif src.type == "entity-ghost" and src.ghost_name == ENTITY_NAME then
+    raw_cfg = src.tags and src.tags.step_sequencer or nil
+  else
+    return
+  end
+
+  local serialized = config_lib.serialize_for_blueprint(raw_cfg, M.is_valid_signal)
+
+  if dst.name == ENTITY_NAME then
+    local dst_entry = M.get_entry(dst.unit_number)
+    if not dst_entry then
+      M.register_entity(dst, serialized, nil)
+      return
+    end
+    local old_interval = dst_entry.config.scan_interval or 1
+    dst_entry.config = serialized
+    buckets_lib.move(storage.buckets, dst.unit_number, old_interval, serialized.scan_interval)
+    dst_entry.current_step = (#serialized.steps > 0) and 1 or 0
+    dst_entry.elapsed_ticks = 0
+    M.sync_output(dst_entry, true)
+  elseif dst.type == "entity-ghost" and dst.ghost_name == ENTITY_NAME then
+    local tags = dst.tags or {}
+    tags.step_sequencer = serialized
+    dst.tags = tags
+  end
+end
+
+function M.on_entity_cloned(event)
+  local src = event.source
+  local dst = event.destination
+  if not (dst and dst.valid and dst.name == ENTITY_NAME) then
+    return
+  end
+  local src_entry = src and src.valid and M.get_entry(src.unit_number) or nil
+  local raw_cfg = src_entry and src_entry.config or nil
+  local runtime_override = src_entry and {
+    current_step = src_entry.current_step,
+    elapsed_ticks = src_entry.elapsed_ticks,
+  } or nil
+  M.register_entity(dst, raw_cfg, runtime_override)
+end
+
+local function register_untracked_entities()
+  for _, surface in pairs(game.surfaces) do
+    local entities = surface.find_entities_filtered({ name = ENTITY_NAME })
+    for i = 1, #entities do
+      local entity = entities[i]
+      if entity.valid and not storage.sequencers[entity.unit_number] then
+        M.register_entity(entity, nil, nil)
+      end
+    end
+  end
+end
+
+function M.on_init()
+  M.ensure_storage()
+  register_untracked_entities()
+  storage.buckets = buckets_lib.rebuild(storage.sequencers)
+end
+
+function M.on_configuration_changed()
+  M.ensure_storage()
+  local sequencers = storage.sequencers
+  local to_remove = {}
+
+  for unit_number, entry in pairs(sequencers) do
+    if not (entry.entity and entry.entity.valid) then
+      to_remove[#to_remove + 1] = unit_number
+    else
+      entry.config = config_lib.migrate_and_sanitize_config(entry.config, M.is_valid_signal)
+      local count = #entry.config.steps
+      if count == 0 then
+        entry.current_step = 0
+        entry.elapsed_ticks = 0
+      elseif entry.current_step > count then
+        entry.current_step = 1
+        entry.elapsed_ticks = 0
+      end
+      entry.control = entry.entity.get_or_create_control_behavior()
+      M.sync_output(entry, true)
+    end
+  end
+
+  for i = 1, #to_remove do
+    M.unregister_unit_number(to_remove[i])
+  end
+
+  register_untracked_entities()
+  storage.buckets = buckets_lib.rebuild(sequencers)
+end
+
+return M

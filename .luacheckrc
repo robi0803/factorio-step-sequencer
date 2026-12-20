@@ -1,6 +1,11 @@
 std = "lua52"
 
--- Factorio 2.0 read-only runtime / data-stage globals
+-- Factorio 2.0/2.1 writable persistent runtime state table
+globals = {
+  "storage",
+}
+
+-- Factorio 2.0/2.1 read-only runtime / data-stage globals
 read_globals = {
   "commands",
   "data",
@@ -16,7 +21,6 @@ read_globals = {
   "script",
   "serpent",
   "settings",
-  "storage",
   "table_size",
 }
 
