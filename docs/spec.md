@@ -34,12 +34,11 @@ The **Step Sequencer** mod introduces a single hardware-inspired circuit entity�
   - `label` *(optional, max 32 chars)*: Cosmetic stage name (e.g., `"Load"`, `"Purge"`).
   - `trigger` *(optional; `nil` = Hold)*:
     - **`"circuit"`:** Single comparison `[left_wire] [left_signal] [comparator] [right_constant | right_wire + right_signal]`, supporting `"both"`, `"red"`, and `"green"` wire filters, comparators `=`, `!=`, `>`, `>=`, `<`, `<=`, and quality-aware signals.
-    - **`"time"`:** Real-world duration (seconds/minutes, e.g., `5s`, `2m`), stored as `duration_ticks >= 1` (`60 ticks = 1s`). Advances once `elapsed_ticks >= duration_ticks`.
+    - **`"time"`:** Real-world duration (ticks/seconds/minutes via structured value + unit dropdown), stored as `duration_ticks >= 1` (`60 ticks = 1s`). Advances once `elapsed_ticks >= duration_ticks`.
     - **`nil` (Hold):** Holds indefinitely until Global Reset fires (or manual advance).
-  - `next_step` *(optional `1..N`; default `nil`)*: Explicit jump target. When `nil`, advances to `i + 1`, or applies `end_behavior` at step `N`.
-- **End-of-Sequence Behavior (`end_behavior`):**
+- **Linear Progression & End-of-Sequence Behavior (`end_behavior`):** Steps always advance linearly (`i -> i + 1`) unless Global Reset snaps back to Step `1`. When step `N` completes:
   - `"loop"` *(default)*: Wraps from step `N` to Step `1` and resets `elapsed_ticks = 0`.
-  - `"halt"` *(one-shot)*: Transitions to `current_step = 0` (output cleared) until Global Reset restarts at Step `1`.
+  - `"halt"` *(UI label: **Disabled**)*: Transitions to `current_step = 0` (output cleared) until Global Reset restarts at Step `1`.
 - **Global Reset (`reset_condition`):** Optional single circuit condition. Overrides normal progression (including from halted state `0`), sets `current_step = 1` (or `0` if `N == 0`), resets `elapsed_ticks = 0`, and holds at Step `1` while continuously true.
 
 ### 3.2 Timing Guarantees
@@ -53,14 +52,14 @@ The **Step Sequencer** mod introduces a single hardware-inspired circuit entity�
 
 - **Interception:** Opening a `step-sequencer` intercepts `on_gui_opened`, closes the default arithmetic GUI, and opens a native Factorio 2.0 `frame` assigned to `player.opened` (`E`, `Esc`, click-outside close naturally).
 - **Instant-Apply:** Every edit applies immediately with no Save/Apply button.
-- **Title Bar:** Entity name, live power/state LED (`Working`, `No Power`, `Halted`), and close button.
-- **Global Controls Header (2 rows):**
-  - *Row 1:* Output signal (`choose-elem-button`, quality-aware), End Behavior (`Loop`/`Halt` `switch`), Scan Interval (`drop-down`: `1t`, `5t`, `15t`, `30t`, `60t`), Manual Reset button, Manual Advance button.
-  - *Row 2:* Global Reset inline condition strip (`[R][G] [Left] [Cmp] [Right]`) + clear (`×`) button.
-- **Step Table (`scroll-pane`, up to 32 rows) + `+ Add Step` footer button (disabled at 32):**
-  - Per row: Active LED & index (`#1`..`#N`), Label `textfield` (max 32 chars), Advance Trigger (`Circuit` | `Time` + clear `×` for Hold), `next_step` dropdown (`Next` or `1..N`), and row buttons (`↑`, `↓`, `×`).
-  - Reordering or deleting rows remaps all `next_step` targets automatically; deleting the active step clamps `current_step` to `1` (or `0` if empty) and resets `elapsed_ticks = 0`.
-- **Live Telemetry:** Highlights active row and shows `Active: Step i (Label) | Elapsed: 23.8s` (or `2.4s / 5s` for timed steps) and current output (`S = i` or `Halted`), refreshed every 5–10 ticks without rebuilding widgets.
+- **Circuit Connection Subheader (top):** Full-bleed `subheader_frame` matching vanilla Arithmetic Combinator (`Input: Connected to: <red_id> (i) <green_id> (i)` on the left, `Output: Connected to: <red_id> (i) <green_id> (i)` on the right, using native `"utility/info"` icons with live network signal tooltips).
+- **Status, Telemetry & Scan Strip:** Live status LED (`Working`, `No power`, `Disabled`), active step & elapsed timer, and compact `Scan` interval dropdown (`1t`, `5t`, `15t`, `30t`, `60t`).
+- **Steps Section (middle):**
+  - Header bar: `Steps` | `Auto-loop` (`Off`/`On` switch), Manual Reset & Manual Advance buttons, and Global Reset inline condition strip.
+  - Scrollable 32-step table + `+ Add step` footer button (disabled at 32): Active LED & index (`#1`..`#N`), Label `textfield` (max 32 chars), Advance Trigger (`Hold` | `Circuit` | `Time`), and row controls (`▲`, `▼`, Delete).
+  - Circuit strips use vertically stacked, uncolored `R`/`G` wire checkboxes and a unified right-hand slot that opens a Signal / Constant picker (with constant input at the bottom).
+- **Output Section (bottom, stacked vertically below Steps):** Output signal `choose-elem-button` (quality-aware, default `signal-S`).
+- **Live Telemetry:** Refreshes status LED, active-row indicator, elapsed timer, and circuit connection tooltips every 6 ticks without rebuilding editable step widgets.
 
 ## 5. Visuals & In-World 8-LED Strip
 

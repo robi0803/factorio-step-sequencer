@@ -32,7 +32,6 @@ local function circuit_step(sig_name, cmp, val, opts)
         right_wire = opts.right_wire,
       },
     },
-    next_step = opts.next_step,
   }
 end
 
@@ -187,33 +186,6 @@ describe("scripts.lib.evaluator", function()
     assert.is_false(evaluator.evaluate_tick(state, true, read))
     assert.are.equal(2, state.current_step)
     assert.are.equal(5, state.elapsed_ticks)
-  end)
-
-  it("supports forward, backward, and self-transition next_step jumps", function()
-    local read = make_reader({ ["signal-X@normal"] = { red = 1 } })
-    local state = {
-      config = {
-        end_behavior = "loop",
-        scan_interval = 1,
-        steps = {
-          circuit_step("signal-X", "=", 1, { next_step = 3 }),
-          {},
-          circuit_step("signal-X", "=", 1, { next_step = 3 }), -- self-transition
-        },
-      },
-      current_step = 1,
-      elapsed_ticks = 10,
-    }
-
-    assert.is_true(evaluator.evaluate_tick(state, true, read))
-    assert.are.equal(3, state.current_step)
-    assert.are.equal(0, state.elapsed_ticks)
-
-    -- Self-transition resets elapsed_ticks without changing emitted step
-    state.elapsed_ticks = 42
-    assert.is_false(evaluator.evaluate_tick(state, true, read))
-    assert.are.equal(3, state.current_step)
-    assert.are.equal(0, state.elapsed_ticks)
   end)
 
   it("sets current_step to 0 when step table is empty", function()

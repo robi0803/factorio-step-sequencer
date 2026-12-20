@@ -30,7 +30,6 @@ Optional fields (`label`, `trigger`, `next_step`, `reset_condition`) are omitted
 ---@class StepDef
 ---@field label string|nil                  -- Max 32 chars
 ---@field trigger StepTrigger|nil           -- nil = indefinite hold
----@field next_step integer|nil             -- 1..#steps; nil = linear next / end_behavior
 
 ---@class StepTrigger
 ---@field mode "circuit"|"time"
@@ -89,8 +88,8 @@ On each active scan tick for a sequencer, execute strictly in order:
 3. **Priority 2 — Halted Check:**
    - If `current_step == 0`, return immediately.
 4. **Priority 3 — Active Step Trigger (`steps[current_step].trigger`):**
-   - **`"circuit"`:** Read left/right signals via zero-allocation `entity.get_signal(...)`. If condition is true -> transition (`next_step` or `current_step + 1` / `end_behavior`), set `elapsed_ticks = 0`, sync output/LED. Else -> `elapsed_ticks = elapsed_ticks + scan_interval`.
-   - **`"time"`:** `elapsed_ticks = elapsed_ticks + scan_interval`. If `elapsed_ticks >= duration_ticks` -> transition, set `elapsed_ticks = 0`, sync output/LED.
+   - **`"circuit"`:** Read left/right signals via zero-allocation `entity.get_signal(...)`. If condition is true -> advance linearly (`current_step + 1` or `end_behavior`), set `elapsed_ticks = 0`, sync output/LED. Else -> `elapsed_ticks = elapsed_ticks + scan_interval`.
+   - **`"time"`:** `elapsed_ticks = elapsed_ticks + scan_interval`. If `elapsed_ticks >= duration_ticks` -> advance linearly, set `elapsed_ticks = 0`, sync output/LED.
    - **`nil` (Hold):** `elapsed_ticks = elapsed_ticks + scan_interval`, no transition.
 
 **Invariant:** At most one transition occurs per scan tick. No cascading across steps within a tick.

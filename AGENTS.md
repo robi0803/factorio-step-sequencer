@@ -30,7 +30,7 @@ Factorio 2.0 / Space Age mod (`step-sequencer`) adding a single hardware-inspire
   - Serialize only `config` (with `schema_version = 1`) into `tags.step_sequencer`; exclude runtime fields (`current_step`, `elapsed_ticks`).
   - In `on_player_setup_blueprint`, skip overwriting tags on unbuilt ghosts.
   - Route both `on_configuration_changed` and blueprint/paste deserialization through `migrate_and_sanitize_config(cfg)`.
-- **Pure-Lua Testable Core:** Keep Factorio-independent logic (step transition evaluation, `next_step` row remapping on reorder/delete, `migrate_and_sanitize_config`) in `scripts/lib/` with zero Factorio engine globals so `busted` runs natively in milliseconds.
+- **Pure-Lua Testable Core:** Keep Factorio-independent logic (step transition evaluation, step reorder/delete handling, `migrate_and_sanitize_config`, time formatting) in `scripts/lib/` with zero Factorio engine globals so `busted` runs natively in milliseconds.
 - **v1 Scope Guardrails:** Single entity only, index-only output, 2-mode trigger (`circuit` | `time` | `nil`), max 32 steps. Do not add companion entities, per-step multi-signal outputs, or embedded scripting.
 
 ## Commands

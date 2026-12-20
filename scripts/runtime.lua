@@ -11,8 +11,9 @@ local WIRE_IN_RED = defines.wire_connector_id.combinator_input_red
 local WIRE_IN_GREEN = defines.wire_connector_id.combinator_input_green
 local STATUS_NO_POWER = defines.entity_status.no_power
 
--- Optional hook registered by GUI module (Milestone 4) to close windows on entity destruction.
+-- Optional hooks registered by GUI module (Milestone 4).
 M.on_entity_unregistered = nil
+M.on_entity_config_pasted = nil
 
 -- Single file-local entity reference + reader to keep on_tick strictly zero-allocation.
 local active_entity
@@ -347,6 +348,9 @@ function M.on_entity_settings_pasted(event)
     dst_entry.current_step = (#serialized.steps > 0) and 1 or 0
     dst_entry.elapsed_ticks = 0
     M.sync_output(dst_entry, true)
+    if M.on_entity_config_pasted then
+      M.on_entity_config_pasted(dst.unit_number)
+    end
   elseif dst.type == "entity-ghost" and dst.ghost_name == ENTITY_NAME then
     local tags = dst.tags or {}
     tags.step_sequencer = serialized

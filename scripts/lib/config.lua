@@ -2,7 +2,7 @@ local M = {}
 
 M.SCHEMA_VERSION = 1
 M.MAX_STEPS = 32
-M.MAX_LABEL_LENGTH = 32
+M.MAX_LABEL_LENGTH = 64
 M.INTERVAL_LIST = { 1, 5, 15, 30, 60 }
 M.ALLOWED_INTERVALS = { [1] = true, [5] = true, [15] = true, [30] = true, [60] = true }
 
@@ -207,10 +207,6 @@ function M.migrate_and_sanitize_config(cfg, is_valid_signal)
         if trig then
           step.trigger = trig
         end
-        local next_step = tonumber(raw_step.next_step)
-        if next_step and next_step == math.floor(next_step) and next_step >= 1 and next_step <= raw_count then
-          step.next_step = next_step
-        end
       end
       out.steps[i] = step
     end
@@ -242,7 +238,7 @@ local function remap_index_after_move(idx, from_idx, to_idx)
   return idx
 end
 
---- Moves a step from from_idx to to_idx, remapping all next_step refs and current_step.
+--- Moves a step from from_idx to to_idx, updating current_step to follow the moved row.
 ---@param cfg table
 ---@param current_step integer
 ---@param from_idx integer
@@ -258,20 +254,13 @@ function M.move_step(cfg, current_step, from_idx, to_idx)
   local moved = table.remove(steps, from_idx)
   table.insert(steps, to_idx, moved)
 
-  for i = 1, count do
-    local ns = steps[i].next_step
-    if ns then
-      steps[i].next_step = remap_index_after_move(ns, from_idx, to_idx)
-    end
-  end
-
   if current_step and current_step >= 1 and current_step <= count then
     return remap_index_after_move(current_step, from_idx, to_idx)
   end
   return current_step
 end
 
---- Deletes steps[del_idx], remapping next_step refs and clamping current_step per spec.
+--- Deletes steps[del_idx] and clamps/shifts current_step per spec.
 ---@param cfg table
 ---@param current_step integer
 ---@param elapsed_ticks integer
@@ -287,17 +276,6 @@ function M.delete_step(cfg, current_step, elapsed_ticks, del_idx)
 
   table.remove(steps, del_idx)
   local new_count = #steps
-
-  for i = 1, new_count do
-    local ns = steps[i].next_step
-    if ns then
-      if ns == del_idx then
-        steps[i].next_step = nil
-      elseif ns > del_idx then
-        steps[i].next_step = ns - 1
-      end
-    end
-  end
 
   if current_step == del_idx then
     return (new_count > 0) and 1 or 0, 0

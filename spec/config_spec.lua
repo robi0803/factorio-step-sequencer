@@ -46,7 +46,6 @@ describe("scripts.lib.config", function()
                 right_wire = "green",
               },
             },
-            next_step = 3,
           },
           {
             label = "Wait",
@@ -119,13 +118,12 @@ describe("scripts.lib.config", function()
       assert.is_nil(clean.steps[2].trigger)
     end)
 
-    it("enforces max 32 steps, 32-char labels, valid intervals, and next_step bounds", function()
+    it("enforces max 32 steps, 64-char labels, and valid intervals", function()
       local steps = {}
       for i = 1, 40 do
         steps[i] = {
-          label = string.rep("x", 50),
+          label = string.rep("x", 80),
           trigger = { mode = "time", duration_ticks = -5 },
-          next_step = (i == 1) and 99 or 2,
         }
       end
 
@@ -139,20 +137,18 @@ describe("scripts.lib.config", function()
       assert.are.equal("loop", clean.end_behavior)
       assert.are.equal(1, clean.scan_interval)
       assert.are.equal(32, #clean.steps)
-      assert.are.equal(32, #clean.steps[1].label)
+      assert.are.equal(64, #clean.steps[1].label)
       assert.are.equal(1, clean.steps[1].trigger.duration_ticks)
-      assert.is_nil(clean.steps[1].next_step)
-      assert.are.equal(2, clean.steps[2].next_step)
     end)
   end)
 
   describe("move_step", function()
-    it("remaps next_step references and current_step when moving down and up", function()
+    it("reorders steps and updates current_step to follow the moved row", function()
       local cfg = {
         steps = {
-          { label = "A", next_step = 3 },
-          { label = "B", next_step = 1 },
-          { label = "C", next_step = 2 },
+          { label = "A" },
+          { label = "B" },
+          { label = "C" },
         },
       }
 
@@ -160,38 +156,31 @@ describe("scripts.lib.config", function()
       local cur = config.move_step(cfg, 1, 1, 3)
       assert.are.equal(3, cur)
       assert.are.equal("B", cfg.steps[1].label)
-      assert.are.equal(3, cfg.steps[1].next_step) -- pointed to A
       assert.are.equal("C", cfg.steps[2].label)
-      assert.are.equal(1, cfg.steps[2].next_step) -- pointed to B
       assert.are.equal("A", cfg.steps[3].label)
-      assert.are.equal(2, cfg.steps[3].next_step) -- pointed to C
 
       -- Move A (3) -> 2: order becomes B(1), A(2), C(3)
       cur = config.move_step(cfg, 3, 3, 2)
       assert.are.equal(2, cur)
       assert.are.equal("A", cfg.steps[2].label)
-      assert.are.equal(3, cfg.steps[2].next_step) -- still points to C
-      assert.are.equal(2, cfg.steps[1].next_step) -- B still points to A
     end)
   end)
 
   describe("delete_step", function()
-    it("remaps next_step targets and clamps current_step when deleting active step", function()
+    it("clamps current_step to 1 and resets elapsed_ticks when deleting active step", function()
       local cfg = {
         steps = {
-          { label = "A", next_step = 2 },
-          { label = "B", next_step = 3 },
-          { label = "C", next_step = 1 },
+          { label = "A" },
+          { label = "B" },
+          { label = "C" },
         },
       }
 
-      -- Delete active step 2 (B)
       local cur, elapsed = config.delete_step(cfg, 2, 120, 2)
       assert.are.equal(1, cur)
       assert.are.equal(0, elapsed)
       assert.are.equal(2, #cfg.steps)
-      assert.is_nil(cfg.steps[1].next_step) -- pointed to deleted B
-      assert.are.equal(1, cfg.steps[2].next_step) -- C still points to A
+      assert.are.equal("C", cfg.steps[2].label)
     end)
 
     it("shifts current_step down and preserves elapsed_ticks when deleting an earlier row", function()
@@ -199,14 +188,13 @@ describe("scripts.lib.config", function()
         steps = {
           { label = "A" },
           { label = "B" },
-          { label = "C", next_step = 3 },
+          { label = "C" },
         },
       }
 
       local cur, elapsed = config.delete_step(cfg, 3, 75, 1)
       assert.are.equal(2, cur)
       assert.are.equal(75, elapsed)
-      assert.are.equal(2, cfg.steps[2].next_step) -- C's self-jump shifted 3 -> 2
     end)
 
     it("sets current_step to 0 when deleting the last remaining step", function()

@@ -28,19 +28,14 @@ function M.evaluate_condition(cond, read_signal)
   return cmp(left, right)
 end
 
---- Computes the next step index when current_step completes.
+--- Computes the next linear step index when current_step completes.
 ---@param cfg table
 ---@param current_step integer
 ---@return integer
 function M.compute_next_step(cfg, current_step)
-  local steps = cfg.steps
-  local count = #steps
+  local count = #cfg.steps
   if count == 0 then
     return 0
-  end
-  local step = steps[current_step]
-  if step and step.next_step and step.next_step >= 1 and step.next_step <= count then
-    return step.next_step
   end
   if current_step < count then
     return current_step + 1
