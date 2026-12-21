@@ -200,4 +200,109 @@ describe("scripts.lib.evaluator", function()
     assert.are.equal(0, state.current_step)
     assert.are.equal(0, state.elapsed_ticks)
   end)
+
+  it("evaluates all 6 comparators accurately including negative signed values", function()
+    local signals = { ["signal-A@normal"] = { red = -10 } }
+    local read = make_reader(signals)
+    local function eval(cmp, rhs)
+      return evaluator.evaluate_condition({
+        left_signal = { type = "virtual", name = "signal-A" },
+        left_wire = "red",
+        comparator = cmp,
+        right_type = "constant",
+        right_constant = rhs,
+      }, read)
+    end
+
+    assert.is_true(eval("=", -10))
+    assert.is_false(eval("=", 10))
+    assert.is_true(eval("!=", 0))
+    assert.is_false(eval("!=", -10))
+    assert.is_true(eval(">", -11))
+    assert.is_false(eval(">", -10))
+    assert.is_true(eval(">=", -10))
+    assert.is_false(eval(">=", -9))
+    assert.is_true(eval("<", -9))
+    assert.is_false(eval("<", -10))
+    assert.is_true(eval("<=", -10))
+    assert.is_false(eval("<=", -11))
+  end)
+
+  it("preempts an active step when global reset_condition fires and handles 1-step self-loop vs halt", function()
+    local signals = { ["signal-R@normal"] = { red = 1 } }
+    local read = make_reader(signals)
+    local state = {
+      config = {
+        end_behavior = "loop",
+        scan_interval = 1,
+        reset_condition = {
+          left_signal = { type = "virtual", name = "signal-R" },
+          left_wire = "red",
+          comparator = ">",
+          right_type = "constant",
+          right_constant = 0,
+        },
+        steps = {
+          { trigger = { mode = "time", duration_ticks = 1 } },
+          { trigger = { mode = "time", duration_ticks = 1 } },
+        },
+      },
+      current_step = 2,
+      elapsed_ticks = 5,
+    }
+
+    -- Global reset overrides active step 2 -> snaps to step 1 with elapsed = 0
+    assert.is_true(evaluator.evaluate_tick(state, true, read))
+    assert.are.equal(1, state.current_step)
+    assert.are.equal(0, state.elapsed_ticks)
+
+    -- 1-step self-loop: resets elapsed_ticks to 0 without changing output step (changed = false)
+    local single_loop = {
+      config = {
+        end_behavior = "loop",
+        scan_interval = 1,
+        steps = { { trigger = { mode = "time", duration_ticks = 2 } } },
+      },
+      current_step = 1,
+      elapsed_ticks = 1,
+    }
+    assert.is_false(evaluator.evaluate_tick(single_loop, true, read))
+    assert.are.equal(1, single_loop.current_step)
+    assert.are.equal(0, single_loop.elapsed_ticks)
+
+    -- 1-step halt: transitions 1 -> 0
+    single_loop.config.end_behavior = "halt"
+    single_loop.elapsed_ticks = 1
+    assert.is_true(evaluator.evaluate_tick(single_loop, true, read))
+    assert.are.equal(0, single_loop.current_step)
+    assert.are.equal(0, single_loop.elapsed_ticks)
+  end)
+
+  it("supports manual_reset and manual_advance commissioning actions", function()
+    local state = {
+      config = {
+        end_behavior = "halt",
+        steps = { { label = "A" }, { label = "B" } },
+      },
+      current_step = 0,
+      elapsed_ticks = 15,
+    }
+
+    -- Manual advance wakes halted sequencer to Step 1
+    assert.is_true(evaluator.manual_advance(state))
+    assert.are.equal(1, state.current_step)
+    assert.are.equal(0, state.elapsed_ticks)
+
+    -- Advance 1 -> 2 -> 0 (halt)
+    assert.is_true(evaluator.manual_advance(state))
+    assert.are.equal(2, state.current_step)
+    assert.is_true(evaluator.manual_advance(state))
+    assert.are.equal(0, state.current_step)
+
+    -- Manual reset snaps back to Step 1
+    state.elapsed_ticks = 9
+    assert.is_true(evaluator.manual_reset(state))
+    assert.are.equal(1, state.current_step)
+    assert.are.equal(0, state.elapsed_ticks)
+  end)
 end)

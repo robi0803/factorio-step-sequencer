@@ -11,6 +11,7 @@ local INTERVAL_LIST = buckets_lib.INTERVAL_LIST
 local WIRE_IN_RED = defines.wire_connector_id.combinator_input_red
 local WIRE_IN_GREEN = defines.wire_connector_id.combinator_input_green
 local STATUS_NO_POWER = defines.entity_status.no_power
+local STATUS_LOW_POWER = defines.entity_status.low_power
 
 -- Optional hooks registered by GUI module (Milestone 4).
 M.on_entity_unregistered = nil
@@ -227,7 +228,8 @@ function M.on_tick(event)
         M.unregister_unit_number(unit_number)
       else
         active_entity = entry.entity
-        local is_powered = active_entity.status ~= STATUS_NO_POWER
+        local status = active_entity.status
+        local is_powered = status ~= STATUS_NO_POWER and status ~= STATUS_LOW_POWER
         local changed = evaluator.evaluate_tick(entry, is_powered, read_signal)
         if changed then
           M.sync_output(entry, false)

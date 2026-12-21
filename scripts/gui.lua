@@ -11,6 +11,7 @@ local LABEL_FRAME_NAME = "step_sequencer_label_editor"
 local ENTITY_NAME = "step-sequencer"
 
 local STATUS_NO_POWER = defines.entity_status.no_power
+local STATUS_LOW_POWER = defines.entity_status.low_power
 local WIRE_IN_RED = defines.wire_connector_id.combinator_input_red
 local WIRE_IN_GREEN = defines.wire_connector_id.combinator_input_green
 local WIRE_OUT_RED = defines.wire_connector_id.combinator_output_red
@@ -384,7 +385,8 @@ function M.refresh_live(gui_state, entry)
     return
   end
 
-  local is_powered = entry.entity.status ~= STATUS_NO_POWER
+  local status = entry.entity.status
+  local is_powered = status ~= STATUS_NO_POWER and status ~= STATUS_LOW_POWER
   local cur = entry.current_step
   local cfg = entry.config
   local steps = cfg.steps

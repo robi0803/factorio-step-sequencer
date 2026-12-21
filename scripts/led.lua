@@ -1,6 +1,7 @@
 local M = {}
 
 local STATUS_NO_POWER = defines.entity_status.no_power
+local STATUS_LOW_POWER = defines.entity_status.low_power
 local DIR_NORTH = defines.direction.north
 local DIR_EAST = defines.direction.east
 local DIR_SOUTH = defines.direction.south
@@ -90,7 +91,8 @@ function M.sync(entry, force)
     return
   end
 
-  local is_powered = entity.status ~= STATUS_NO_POWER
+  local status = entity.status
+  local is_powered = status ~= STATUS_NO_POWER and status ~= STATUS_LOW_POWER
   local step = entry.current_step or 0
   local dir = entity.direction
 
