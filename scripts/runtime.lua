@@ -1,6 +1,7 @@
 local config_lib = require("scripts.lib.config")
 local evaluator = require("scripts.lib.evaluator")
 local buckets_lib = require("scripts.lib.buckets")
+local led = require("scripts.led")
 
 local M = {}
 
@@ -106,6 +107,7 @@ function M.sync_output(entry, force)
     }
   end
   entry.last_emitted_step = entry.current_step
+  led.sync(entry, force)
 end
 
 --- Returns the runtime entry for a unit_number, if registered.
@@ -144,9 +146,7 @@ function M.unregister_unit_number(unit_number)
     if storage.buckets then
       buckets_lib.remove(storage.buckets, unit_number, interval)
     end
-    if entry.led_render_id and entry.led_render_id.valid then
-      entry.led_render_id.destroy()
-    end
+    led.destroy(entry)
     storage.sequencers[unit_number] = nil
   end
   if M.on_entity_unregistered then
@@ -231,11 +231,24 @@ function M.on_tick(event)
         local changed = evaluator.evaluate_tick(entry, is_powered, read_signal)
         if changed then
           M.sync_output(entry, false)
+        elseif entry.last_visual_powered ~= is_powered then
+          led.sync(entry, false)
         end
       end
     end
   end
   active_entity = nil
+end
+
+function M.on_player_rotated_entity(event)
+  local entity = event.entity
+  if not (entity and entity.valid and entity.name == ENTITY_NAME) then
+    return
+  end
+  local entry = M.get_entry(entity.unit_number)
+  if entry then
+    led.sync(entry, true)
+  end
 end
 
 function M.on_built(event)

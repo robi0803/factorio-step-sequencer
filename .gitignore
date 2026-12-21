@@ -10,6 +10,8 @@ __pycache__/
 *.pyc
 .venv/
 assets/renders/tmp/
+assets/renders/preview/
+assets/blender/*.blend
 
 # Lua test / coverage artifacts
 luacov.stats.out

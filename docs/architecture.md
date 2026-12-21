@@ -138,11 +138,13 @@ spec/
 
 ## 7. Blender Asset Pipeline Specifications
 
-- **Script:** `assets/blender/build_sequencer.py` executed via `blender --background --python assets/blender/build_sequencer.py`.
-- **Camera & Lighting:** Orthographic camera pitched at 45°, upper-left directional sun + subtle cool ambient fill, Blender `Standard` color management (not Filmic).
-- **Parametric Alignment:** Chassis (~`0.92 × 1.45` tiles) and 4 wire-post positions defined in world coordinates matching `arithmetic-combinator` circuit connection points.
+- **Script:** `assets/blender/build_sequencer.py` executed via `blender --background --python assets/blender/build_sequencer.py` (pass `-- --preview` for fast inspection renders without modifying `graphics/`).
+- **Reference Art:** `assets/reference/concept_step_sequencer.jpg`.
+- **Camera & Lighting:** Orthographic camera pitched at 45° (`pixel_aspect_y = 1/sqrt(2)` for square 64×64 HR tiles), upper-left directional sun casting a single right-hand shadow + shadowless cool ambient fill, Blender `Standard` color management, Cycles CPU transparent film.
+- **Parametric Alignment:** Vanilla-matched compact 1×2 sloped gunmetal hull, independent downward-sloped input legs with outward-angled ceramic Red/Green prongs, rear output crossbar, flat horizontal `7×5` bulb display bezel, side-protruding C.P. Clare stepping-relay gear, and 4+4 top-shoulder domed LEDs.
 - **Exported Assets (under `graphics/`):**
-  - 4-direction HR entity sprite sheet (`N/E/S/W`, ~`144×124 px` per frame, `scale = 0.5`).
-  - 4-direction shadow-catcher sheet (`draw_as_shadow = true`).
-  - `64×64 px` item/recipe icon (with mipmaps).
-  - `~8×8 px` white LED glow sprite tinted at runtime (Green `1–8`, Blue `9–16`, Amber `17–24`, White `25–32`).
+  - `graphics/entity/step-sequencer.png` — 4-direction HR entity sprite sheet (`N/E/S/W`, `160×160 px` per frame, `scale = 0.5`).
+  - `graphics/entity/step-sequencer-shadow.png` — 4-direction single-direction shadow-catcher sheet (`draw_as_shadow = true`).
+  - `graphics/icons/step-sequencer.png` — Bold East-facing `64×64` 4-mipmap strip (`120×64 px`, `icon_size = 64`, `icon_mipmaps = 4`) showing the glowing cyan `7×5` step-staircase glyph.
+  - `graphics/entity/step-sequencer-led.png` — `12×12 px` white radial LED glow sprite tinted at runtime via `rendering.draw_sprite` across the 4+4 shoulder LEDs (Green `1–8`, Blue `9–16`, Amber `17–24`, White `25–32`).
+  - `graphics/entity/step-sequencer-screen.png` — Crisp Pillow-generated `7×5` round-bulb dot-matrix atlas (`33` frames × `30×22 px`: `0` = dim step-staircase glyph when disabled, `01`–`32` = glowing cyan 2-digit readout when active; hidden on `no_power`), updated via `LuaRenderObject` (`.sprite`, `.color`, `.target`) only on step/power/rotation changes.

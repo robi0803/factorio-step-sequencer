@@ -30,6 +30,7 @@ script.on_event(defines.events.on_object_destroyed, runtime.on_object_destroyed)
 script.on_event(defines.events.on_player_setup_blueprint, runtime.on_player_setup_blueprint)
 script.on_event(defines.events.on_entity_settings_pasted, runtime.on_entity_settings_pasted)
 script.on_event(defines.events.on_entity_cloned, runtime.on_entity_cloned, ENTITY_FILTER)
+script.on_event(defines.events.on_player_rotated_entity, runtime.on_player_rotated_entity)
 
 script.on_event(defines.events.on_gui_opened, gui.on_gui_opened)
 script.on_event(defines.events.on_gui_closed, gui.on_gui_closed)

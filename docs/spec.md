@@ -61,14 +61,21 @@ The **Step Sequencer** mod introduces a single hardware-inspired circuit entity�
 - **Output Section (bottom, stacked vertically below Steps):** Output signal `choose-elem-button` (quality-aware, default `signal-S`).
 - **Live Telemetry:** Refreshes status LED, active-row indicator, elapsed timer, and circuit connection tooltips every 6 ticks without rebuilding editable step widgets.
 
-## 5. Visuals & In-World 8-LED Strip
+## 5. Visuals, `7×5` Pixel Display & 4+4 Shoulder LEDs
 
-- **Hardware Aesthetic:** Unpainted weathered dark gunmetal/cast-iron chassis (~`0.92 × 1.45` tiles inside the `1×2` footprint) so it stays distinct from all four colored vanilla combinators, featuring a central brushed-brass cam-pegged drum, copper leaf-spring contacts, toothed ratchet wheel, and 4 wire terminal posts aligned to `arithmetic-combinator` anchors.
-- **8-LED 4-Color-Banked Rail:** Recessed side LEDs illuminated sequentially via a single tinted `rendering.draw_sprite` overlay updated only on step/power changes (all dark when halted or `no_power`):
-  - Steps `1–8`: Green
-  - Steps `9–16`: Blue
-  - Steps `17–24`: Amber
-  - Steps `25–32`: White
+- **Hardware Aesthetic (Concept Reference: `assets/reference/concept_step_sequencer.jpg`):** Matches vanilla Factorio 2.0/2.1 combinator proportions and silhouette using unpainted weathered dark gunmetal / forged cast iron with rusty edge wear and dual vertical weathered-steel straps:
+  - **Flat Top `7×5` Dot-Matrix Display:** Centered horizontally on the flat top crown inside a riveted steel bezel (stays horizontal across all 4 rotations, matching vanilla combinators).
+  - **Side-Protruding C.P. Clare Stepping Relay:** Mounted prominently on the side flank just beneath the flat top deck — weathered-brass semicircular arch, dark phenolic ring, bold radial copper contact tabs, large toothed steel ratchet gear, and brass pawl/wiper linkage.
+  - **Vanilla-Matched Terminals:** Two independent downward-sloped input legs with deep open center gap and outward-angled white-ceramic Red/Green prongs + looped jumper cables; rear crossbar linking the two taller output ceramic prongs.
+- **Pixel Display Behavior (`7×5` Round-Bulb Matrix):**
+  - **Inventory/crafting icon, ghosts, & Disabled (`current_step == 0`):** Displays the cyan **step-staircase** bulb glyph (dim/muted when disabled in-world).
+  - **Active & powered (`1..32`):** Displays the live glowing cyan **2-digit pixel readout (`01`–`32`)** (`3×5` digits on the `7×5` grid).
+  - **Unpowered (`no_power`):** Screen goes dark.
+- **4+4 Shoulder LED Color-Banked Strip:** Four recessed domed LEDs along each flat upper shoulder flanking the display (8 total), illuminated sequentially via a single tinted `rendering.draw_sprite` overlay updated only on step/power/rotation changes (all dark when disabled or `no_power`):
+  - Steps `1–8`: Green (`1–4` left, `5–8` right)
+  - Steps `9–16`: Blue (`9–12` left, `13–16` right)
+  - Steps `17–24`: Amber (`17–20` left, `21–24` right)
+  - Steps `25–32`: White (`25–28` left, `29–32` right)
 
 ## 6. Verification & Acceptance Criteria
 

@@ -64,11 +64,12 @@ local function make_mock_data_raw()
 end
 
 describe("prototypes.step-sequencer", function()
-  it("builds entity, item, recipe, and technology prototypes matching Factorio 2.0 spec", function()
+  it("builds entity, item, recipe, technology, and 34 LED/screen sprite prototypes", function()
     local data_raw = make_mock_data_raw()
     local protos = step_sequencer.build_prototypes(data_raw, deepcopy)
 
-    assert.are.equal(4, #protos)
+    -- 4 core prototypes + 1 LED sprite + 33 screen sprites (0..32) = 38 total
+    assert.are.equal(38, #protos)
     local entity, item, recipe, tech = protos[1], protos[2], protos[3], protos[4]
 
     -- Entity assertions
@@ -79,14 +80,26 @@ describe("prototypes.step-sequencer", function()
     assert.are.equal("step-sequencer", entity.minable.result)
     assert.are.equal("step-sequencer", entity.fast_replaceable_group)
     assert.is_nil(entity.next_upgrade)
-    assert.is_nil(entity.icon)
-    assert.are.same(step_sequencer.PLACEHOLDER_TINT, entity.icons[1].tint)
+    assert.are.equal("__step-sequencer__/graphics/icons/step-sequencer.png", entity.icon)
+    assert.are.equal(64, entity.icon_size)
 
-    -- Placeholder sprite tinting skips shadow layers and does not mutate base prototype
-    for _, dir in ipairs({ "north", "east", "south", "west" }) do
-      assert.are.same(step_sequencer.PLACEHOLDER_TINT, entity.sprites[dir].layers[1].tint)
-      assert.is_nil(entity.sprites[dir].layers[2].tint)
-      assert.is_nil(data_raw["arithmetic-combinator"]["arithmetic-combinator"].sprites[dir].layers[1].tint)
+    -- Custom 4-direction Blender sprite & shadow sheets (base prototype untouched)
+    local expected_x = { north = 0, east = 160, south = 320, west = 480 }
+    for dir, x in pairs(expected_x) do
+      local layers = entity.sprites[dir].layers
+      assert.are.equal("__step-sequencer__/graphics/entity/step-sequencer.png", layers[1].filename)
+      assert.are.equal(x, layers[1].x)
+      assert.are.equal(0.5, layers[1].scale)
+      assert.are.same({ 0, 0.1875 }, layers[1].shift)
+      assert.are.same({ 0, 0.1875 }, layers[2].shift)
+      assert.are.equal("__step-sequencer__/graphics/entity/step-sequencer-shadow.png", layers[2].filename)
+      assert.is_true(layers[2].draw_as_shadow)
+      assert.are.equal("__core__/graphics/empty.png", entity.plus_symbol_sprites[dir].filename)
+      assert.are.equal("__core__/graphics/empty.png", entity.activity_led_sprites[dir].filename)
+      assert.are.equal(
+        "__base__/graphics/entity/combinator/arithmetic-combinator.png",
+        data_raw["arithmetic-combinator"]["arithmetic-combinator"].sprites[dir].layers[1].filename
+      )
     end
 
     -- Item assertions
@@ -95,10 +108,10 @@ describe("prototypes.step-sequencer", function()
     assert.are.equal("step-sequencer", item.place_result)
     assert.are.equal(50, item.stack_size)
     assert.are.equal("circuit-network", item.subgroup)
-    assert.is_nil(item.icon)
-    assert.are.same(step_sequencer.PLACEHOLDER_TINT, item.icons[1].tint)
+    assert.are.equal("__step-sequencer__/graphics/icons/step-sequencer.png", item.icon)
+    assert.are.equal(64, item.icon_size)
 
-    -- Recipe assertions (Factorio 2.0 format)
+    -- Recipe assertions (Factorio 2.0/2.1 format)
     assert.are.equal("recipe", recipe.type)
     assert.are.equal("step-sequencer", recipe.name)
     assert.is_false(recipe.enabled)
@@ -116,5 +129,13 @@ describe("prototypes.step-sequencer", function()
     assert.are.equal("step-sequencer", tech.name)
     assert.are.same({ "circuit-network", "advanced-circuit" }, tech.prerequisites)
     assert.are.same({ { type = "unlock-recipe", recipe = "step-sequencer" } }, tech.effects)
+
+    -- LED and screen overlay sprite assertions
+    assert.are.equal("sprite", protos[5].type)
+    assert.are.equal("step-sequencer-led", protos[5].name)
+    assert.are.equal("step-sequencer-screen-0", protos[6].name)
+    assert.are.equal(0, protos[6].x)
+    assert.are.equal("step-sequencer-screen-32", protos[38].name)
+    assert.are.equal(32 * 30, protos[38].x)
   end)
 end)

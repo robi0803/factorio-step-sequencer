@@ -1,59 +1,55 @@
 local M = {}
 
--- Warm industrial bronze/amber placeholder tint until custom Blender sprites land in Milestone 5.
-M.PLACEHOLDER_TINT = { r = 1.0, g = 0.78, b = 0.45, a = 1.0 }
+local ENTITY_SPRITE_PATH = "__step-sequencer__/graphics/entity/step-sequencer.png"
+local ENTITY_SHADOW_PATH = "__step-sequencer__/graphics/entity/step-sequencer-shadow.png"
+local ICON_PATH = "__step-sequencer__/graphics/icons/step-sequencer.png"
+local LED_SPRITE_PATH = "__step-sequencer__/graphics/entity/step-sequencer-led.png"
+local SCREEN_ATLAS_PATH = "__step-sequencer__/graphics/entity/step-sequencer-screen.png"
+local EMPTY_SPRITE_PATH = "__core__/graphics/empty.png"
 
-local DIRECTIONS = { "north", "east", "south", "west" }
+local FRAME_SIZE = 160
+local SCREEN_FRAME_W = 30
+local SCREEN_FRAME_H = 22
+local MAX_STEPS = 32
+-- Matches vanilla arithmetic/decider vertical sprite placement; Blender renders the rig centered on the
+-- entity origin, so the whole frame (entity + shadow catcher) shifts down by util.by_pixel(0, 6).
+local SPRITE_SHIFT = { 0, 0.1875 }
 
-local function apply_tint_to_sprite(sprite, tint, deepcopy)
-  if type(sprite) ~= "table" then
-    return
-  end
-  if sprite.layers then
-    for i = 1, #sprite.layers do
-      apply_tint_to_sprite(sprite.layers[i], tint, deepcopy)
-    end
-  elseif sprite.sheets then
-    for i = 1, #sprite.sheets do
-      apply_tint_to_sprite(sprite.sheets[i], tint, deepcopy)
-    end
-  elseif sprite.sheet then
-    apply_tint_to_sprite(sprite.sheet, tint, deepcopy)
-  elseif not sprite.draw_as_shadow then
-    sprite.tint = deepcopy(tint)
-  end
-end
-
-local function apply_tint_to_sprite_4way(sprites, tint, deepcopy)
-  if type(sprites) ~= "table" then
-    return
-  end
-  for i = 1, #DIRECTIONS do
-    local dir = DIRECTIONS[i]
-    if sprites[dir] then
-      apply_tint_to_sprite(sprites[dir], tint, deepcopy)
-    end
-  end
-end
-
-local function make_tinted_icons(proto, fallback_icon, fallback_size, tint, deepcopy)
-  if proto and proto.icons then
-    local icons = deepcopy(proto.icons)
-    for i = 1, #icons do
-      icons[i].tint = deepcopy(tint)
-    end
-    return icons
-  end
+local function make_empty_4way()
+  local empty = { filename = EMPTY_SPRITE_PATH, width = 1, height = 1 }
   return {
-    {
-      icon = (proto and proto.icon) or fallback_icon,
-      icon_size = (proto and proto.icon_size) or fallback_size,
-      tint = deepcopy(tint),
+    north = empty,
+    east = empty,
+    south = empty,
+    west = empty,
+  }
+end
+
+local function make_dir_layers(x_offset)
+  return {
+    layers = {
+      {
+        filename = ENTITY_SPRITE_PATH,
+        width = FRAME_SIZE,
+        height = FRAME_SIZE,
+        x = x_offset,
+        scale = 0.5,
+        shift = SPRITE_SHIFT,
+      },
+      {
+        filename = ENTITY_SHADOW_PATH,
+        width = FRAME_SIZE,
+        height = FRAME_SIZE,
+        x = x_offset,
+        scale = 0.5,
+        shift = SPRITE_SHIFT,
+        draw_as_shadow = true,
+      },
     },
   }
 end
 
---- Builds the Milestone 2 prototypes (entity, item, recipe, technology) from data.raw.
+--- Builds all step-sequencer prototypes (entity, item, recipe, technology, and LED/screen sprites).
 ---@param data_raw table
 ---@param deepcopy fun(t: table): table
 ---@return table[]
@@ -66,7 +62,6 @@ function M.build_prototypes(data_raw, deepcopy)
     data_raw["item"] and data_raw["item"]["arithmetic-combinator"],
     "Expected base arithmetic-combinator item prototype in data.raw"
   )
-  local base_tech = data_raw["technology"] and data_raw["technology"]["circuit-network"]
 
   local entity = deepcopy(base_entity)
   entity.name = "step-sequencer"
@@ -75,16 +70,19 @@ function M.build_prototypes(data_raw, deepcopy)
   entity.active_energy_usage = "1kW"
   entity.fast_replaceable_group = "step-sequencer"
   entity.next_upgrade = nil
-  entity.icons = make_tinted_icons(
-    base_entity,
-    "__base__/graphics/icons/arithmetic-combinator.png",
-    64,
-    M.PLACEHOLDER_TINT,
-    deepcopy
-  )
-  entity.icon = nil
-  entity.icon_size = nil
-  apply_tint_to_sprite_4way(entity.sprites, M.PLACEHOLDER_TINT, deepcopy)
+  entity.icon = ICON_PATH
+  entity.icon_size = 64
+  entity.icons = nil
+  entity.sprites = {
+    north = make_dir_layers(0),
+    east = make_dir_layers(FRAME_SIZE),
+    south = make_dir_layers(FRAME_SIZE * 2),
+    west = make_dir_layers(FRAME_SIZE * 3),
+  }
+  -- Blank out inherited arithmetic-combinator "+" symbol & single activity LED so they don't collide
+  -- with our custom pixel display and 4+4 side LED strip.
+  entity.plus_symbol_sprites = make_empty_4way()
+  entity.activity_led_sprites = make_empty_4way()
 
   local item = deepcopy(base_item)
   item.name = "step-sequencer"
@@ -92,15 +90,9 @@ function M.build_prototypes(data_raw, deepcopy)
   item.stack_size = 50
   item.subgroup = "circuit-network"
   item.order = "c[combinators]-d[step-sequencer]"
-  item.icons = make_tinted_icons(
-    base_item,
-    "__base__/graphics/icons/arithmetic-combinator.png",
-    64,
-    M.PLACEHOLDER_TINT,
-    deepcopy
-  )
-  item.icon = nil
-  item.icon_size = nil
+  item.icon = ICON_PATH
+  item.icon_size = 64
+  item.icons = nil
 
   local recipe = {
     type = "recipe",
@@ -120,13 +112,8 @@ function M.build_prototypes(data_raw, deepcopy)
   local technology = {
     type = "technology",
     name = "step-sequencer",
-    icons = make_tinted_icons(
-      base_tech,
-      "__base__/graphics/technology/circuit-network.png",
-      256,
-      M.PLACEHOLDER_TINT,
-      deepcopy
-    ),
+    icon = ICON_PATH,
+    icon_size = 64,
     prerequisites = { "circuit-network", "advanced-circuit" },
     effects = {
       {
@@ -145,7 +132,33 @@ function M.build_prototypes(data_raw, deepcopy)
     order = "a-d-e",
   }
 
-  return { entity, item, recipe, technology }
+  local protos = { entity, item, recipe, technology }
+
+  -- White radial LED glow sprite tinted at runtime via rendering.draw_sprite
+  protos[#protos + 1] = {
+    type = "sprite",
+    name = "step-sequencer-led",
+    filename = LED_SPRITE_PATH,
+    width = 12,
+    height = 12,
+    flags = { "no-crop" },
+  }
+
+  -- Pixel display sprites: frame 0 = dim step-staircase glyph (disabled), frames 1..32 = 01..32
+  for step = 0, MAX_STEPS do
+    protos[#protos + 1] = {
+      type = "sprite",
+      name = "step-sequencer-screen-" .. tostring(step),
+      filename = SCREEN_ATLAS_PATH,
+      x = step * SCREEN_FRAME_W,
+      y = 0,
+      width = SCREEN_FRAME_W,
+      height = SCREEN_FRAME_H,
+      flags = { "no-crop" },
+    }
+  end
+
+  return protos
 end
 
 return M
