@@ -38,19 +38,19 @@ ORTHO_SCALE = FRAME_SIZE / PIXELS_PER_TILE  # 2.5 tiles
 SPRITE_SHIFT_HR_Y = 12.0
 SPRITE_SHIFT_TILES_Y = SPRITE_SHIFT_HR_Y / PIXELS_PER_TILE  # 0.1875 tiles
 
-# Strictly flat horizontal top crown display (centered on double-sloped vanilla-scale hull)
-SCREEN_LOCAL_POS = (0.0, 0.0, 0.69)
+# Strictly flat horizontal top crown display (centered on compact taller turret, shifted slightly forward like vanilla)
+SCREEN_LOCAL_POS = (0.0, -0.04, 0.735)
 
-# 4+4 domed LEDs perched cleanly along the left & right flat top shoulders (clear of screen rim in all 4 dirs)
+# 4+4 domed LEDs perched cleanly along the left & right flat top shoulders (clear of rounded screen bezel in all 4 dirs)
 LED_LOCAL_POSITIONS = [
-    (-0.385, 0.32, 0.688),
-    (-0.385, 0.11, 0.688),
-    (-0.385, -0.10, 0.688),
-    (-0.385, -0.31, 0.688),
-    (0.385, 0.32, 0.688),
-    (0.385, 0.11, 0.688),
-    (0.385, -0.10, 0.688),
-    (0.385, -0.31, 0.688),
+    (-0.355, 0.21, 0.733),
+    (-0.355, 0.043, 0.733),
+    (-0.355, -0.123, 0.733),
+    (-0.355, -0.29, 0.733),
+    (0.355, 0.21, 0.733),
+    (0.355, 0.043, 0.733),
+    (0.355, -0.123, 0.733),
+    (0.355, -0.29, 0.733),
 ]
 
 
@@ -191,10 +191,21 @@ def make_weathered_metal_material(
     mix_dirt.blend_type = "MIX"
     mix_dirt.inputs["Color2"].default_value = (*dirt_color, 1.0)
 
-    # --- Layer 4: High-contrast chipped bare-steel edge wear (Bevel normal dot Geometry normal) ---
+    # --- Layer 4: Forged mottling BEFORE edge wear so chipped bare-steel edges stay bright (p95 ~ 155!) ---
+    ramp_grime = nt.nodes.new("ShaderNodeValToRGB")
+    ramp_grime.color_ramp.elements[0].position = 0.28
+    ramp_grime.color_ramp.elements[0].color = (0.26, 0.26, 0.26, 1.0)
+    ramp_grime.color_ramp.elements[1].position = 0.72
+    ramp_grime.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
+
+    mix_grime = nt.nodes.new("ShaderNodeMixRGB")
+    mix_grime.blend_type = "MULTIPLY"
+    mix_grime.inputs["Fac"].default_value = 0.62
+
+    # --- Layer 5: High-contrast chipped bare-steel edge wear (applied AFTER grime so silver chips pop!) ---
     bevel_node = nt.nodes.new("ShaderNodeBevel")
     bevel_node.samples = 4
-    bevel_node.inputs["Radius"].default_value = 0.058
+    bevel_node.inputs["Radius"].default_value = 0.062
 
     edge_dot = nt.nodes.new("ShaderNodeVectorMath")
     edge_dot.operation = "DOT_PRODUCT"
@@ -207,9 +218,9 @@ def make_weathered_metal_material(
     edge_range.inputs["To Max"].default_value = 0.0
 
     ramp_chip = nt.nodes.new("ShaderNodeValToRGB")
-    ramp_chip.color_ramp.elements[0].position = 0.38
-    ramp_chip.color_ramp.elements[0].color = (0.08, 0.08, 0.08, 1.0)
-    ramp_chip.color_ramp.elements[1].position = 0.58
+    ramp_chip.color_ramp.elements[0].position = 0.42
+    ramp_chip.color_ramp.elements[0].color = (0.04, 0.04, 0.04, 1.0)
+    ramp_chip.color_ramp.elements[1].position = 0.56
     ramp_chip.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
 
     edge_mul1 = nt.nodes.new("ShaderNodeMath")
@@ -223,21 +234,11 @@ def make_weathered_metal_material(
     mix_edge.blend_type = "MIX"
     mix_edge.inputs["Color2"].default_value = (*edge_color, 1.0)
 
-    # --- Layer 5: Forged mottling + deep crushed crevice AO (pushes crevices down to vanilla p05 ~ 12!) ---
-    ramp_grime = nt.nodes.new("ShaderNodeValToRGB")
-    ramp_grime.color_ramp.elements[0].position = 0.26
-    ramp_grime.color_ramp.elements[0].color = (0.30, 0.30, 0.30, 1.0)
-    ramp_grime.color_ramp.elements[1].position = 0.74
-    ramp_grime.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
-
-    mix_grime = nt.nodes.new("ShaderNodeMixRGB")
-    mix_grime.blend_type = "MULTIPLY"
-    mix_grime.inputs["Fac"].default_value = 0.58
-
+    # Deep crushed crevice AO (pushes tight crevices down to vanilla p05 ~ 11-14 while leaving exposed ridges bright!)
     ramp_ao = nt.nodes.new("ShaderNodeValToRGB")
     ramp_ao.color_ramp.elements[0].position = 0.16
     ramp_ao.color_ramp.elements[0].color = (0.02, 0.02, 0.02, 1.0)
-    ramp_ao.color_ramp.elements[1].position = 0.92
+    ramp_ao.color_ramp.elements[1].position = 0.88
     ramp_ao.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
 
     mix_ao = nt.nodes.new("ShaderNodeMixRGB")
@@ -311,6 +312,10 @@ def make_weathered_metal_material(
     nt.links.new(dirt_fac.outputs["Value"], mix_dirt.inputs["Fac"])
     nt.links.new(mix_soot.outputs["Color"], mix_dirt.inputs["Color1"])
 
+    nt.links.new(noise_fine.outputs["Fac"], ramp_grime.inputs["Fac"])
+    nt.links.new(mix_dirt.outputs["Color"], mix_grime.inputs["Color1"])
+    nt.links.new(ramp_grime.outputs["Color"], mix_grime.inputs["Color2"])
+
     nt.links.new(geom.outputs["Normal"], edge_dot.inputs[0])
     nt.links.new(bevel_node.outputs["Normal"], edge_dot.inputs[1])
     nt.links.new(edge_dot.outputs["Value"], edge_range.inputs["Value"])
@@ -319,14 +324,10 @@ def make_weathered_metal_material(
     nt.links.new(ramp_chip.outputs["Color"], edge_mul1.inputs[1])
     nt.links.new(edge_mul1.outputs["Value"], edge_fac.inputs[0])
     nt.links.new(edge_fac.outputs["Value"], mix_edge.inputs["Fac"])
-    nt.links.new(mix_dirt.outputs["Color"], mix_edge.inputs["Color1"])
-
-    nt.links.new(noise_fine.outputs["Fac"], ramp_grime.inputs["Fac"])
-    nt.links.new(mix_edge.outputs["Color"], mix_grime.inputs["Color1"])
-    nt.links.new(ramp_grime.outputs["Color"], mix_grime.inputs["Color2"])
+    nt.links.new(mix_grime.outputs["Color"], mix_edge.inputs["Color1"])
 
     nt.links.new(ao.outputs["AO"], ramp_ao.inputs["Fac"])
-    nt.links.new(mix_grime.outputs["Color"], mix_ao.inputs["Color1"])
+    nt.links.new(mix_edge.outputs["Color"], mix_ao.inputs["Color1"])
     nt.links.new(ramp_ao.outputs["Color"], mix_ao.inputs["Color2"])
     nt.links.new(mix_ao.outputs["Color"], bsdf.inputs["Base Color"])
 
@@ -622,9 +623,9 @@ def build_stepping_relay_side(parent, mat_iron, mat_steel, mat_brass, mat_copper
     """Stage 2: Side-protruding C.P. Clare stepping relay jutting out the +X flank under the flat top deck."""
     relay = bpy.data.objects.new("SteppingRelaySide", None)
     bpy.context.scene.collection.objects.link(relay)
-    # Mounted cleanly on the +X side flank, centered at Y=0.02, Z=0.31 (right under the flat top crown!)
-    relay.location = (0.48, 0.02, 0.31)
-    relay.scale = (1.18, 1.24, 1.24)
+    # Mounted cleanly on the +X side flank, centered under the taller turret at Y=-0.04, Z=0.32
+    relay.location = (0.415, -0.04, 0.32)
+    relay.scale = (1.08, 1.16, 1.16)
     relay.parent = parent
 
     # Circular dark-iron mounting flange bolted to the flank
@@ -698,40 +699,44 @@ def build_stepping_relay_side(parent, mat_iron, mat_steel, mat_brass, mat_copper
     return relay
 
 
-def add_beveled_screen_frame(parent, name, outer_w, outer_l, crest_w, crest_l, inner_w, inner_l, z_bot, z_crest, z_floor, mat, bevel=0.008):
-    """True 3D double-chamfered Wube screen bezel:
-    - Outer 45-deg chamfered skirt (catches bright top-left highlight & dark bottom-right shadow)
-    - Flat top rim crest
-    - Inner 45-deg beveled cavity walls sloping down into the pitch-black bulb floor (casts dark top-left inner shadow
-      and catches crisp secondary bottom-right bevel glint — matching vanilla Arithmetic/Decider/Selector 1:1!)
-    """
-    ow, ol = outer_w * 0.5, outer_l * 0.5
-    cw, cl = crest_w * 0.5, crest_l * 0.5
-    ciw, cil = (crest_w - 0.056) * 0.5, (crest_l - 0.062) * 0.5
-    iw, il = inner_w * 0.5, inner_l * 0.5
-
-    # Ring 0 (outer base), Ring 1 (outer top crest), Ring 2 (inner top crest), Ring 3 (inner cavity floor)
-    verts = [
-        # 0..3: outer base
-        (-ow, -ol, z_bot), (ow, -ol, z_bot), (ow, ol, z_bot), (-ow, ol, z_bot),
-        # 4..7: outer top crest
-        (-cw, -cl, z_crest), (cw, -cl, z_crest), (cw, cl, z_crest), (-cw, cl, z_crest),
-        # 8..11: inner top crest
-        (-ciw, -cil, z_crest), (ciw, -cil, z_crest), (ciw, cil, z_crest), (-ciw, cil, z_crest),
-        # 12..15: inner sloped bevel base at cavity floor
-        (-iw, -il, z_floor), (iw, -il, z_floor), (iw, il, z_floor), (-iw, il, z_floor),
+def _oct_ring(hw, hl, cut, z):
+    """8-vertex rounded/chamfered rectangle ring in counter-clockwise order viewed from +Z."""
+    c = min(cut, hw * 0.45, hl * 0.45)
+    return [
+        (-hw + c, -hl, z),
+        (hw - c, -hl, z),
+        (hw, -hl + c, z),
+        (hw, hl - c, z),
+        (hw - c, hl, z),
+        (-hw + c, hl, z),
+        (-hw, hl - c, z),
+        (-hw, -hl + c, z),
     ]
+
+
+def add_beveled_screen_frame(
+    parent, name, outer_w, outer_l, crest_w, crest_l, inner_w, inner_l, z_bot, z_crest, z_floor, mat, bevel=0.007
+):
+    """True 3D rounded-corner double-chamfered Wube cast screen bezel (8-sided chamfered ring + Bevel modifier):
+    - Rounded outer corners matching vanilla CRT-style cast combinator frames
+    - Outer 45-deg chamfered skirt (bright top-left highlight & dark bottom-right shadow)
+    - Flat top rim crest
+    - Inner 45-deg beveled cavity walls sloping down into the pitch-black bulb floor
+    """
+    r0 = _oct_ring(outer_w * 0.5, outer_l * 0.5, 0.062, z_bot)
+    r1 = _oct_ring(crest_w * 0.5, crest_l * 0.5, 0.050, z_crest)
+    r2 = _oct_ring((crest_w - 0.058) * 0.5, (crest_l - 0.062) * 0.5, 0.026, z_crest)
+    r3 = _oct_ring(inner_w * 0.5, inner_l * 0.5, 0.016, z_floor)
+
+    verts = r0 + r1 + r2 + r3
+    n = 8
     faces = []
-    for k in range(4):
-        kn = (k + 1) % 4
-        # Outer chamfer slope
-        faces.append((k, kn, 4 + kn, 4 + k))
-        # Flat top crest ring
-        faces.append((4 + k, 4 + kn, 8 + kn, 8 + k))
-        # Inner 45-deg bevel wall sloping down into dark screen cavity
-        faces.append((8 + k, 8 + kn, 12 + kn, 12 + k))
-        # Underside closure
-        faces.append((12 + k, 12 + kn, kn, k))
+    for k in range(n):
+        kn = (k + 1) % n
+        faces.append((k, kn, n + kn, n + k))
+        faces.append((n + k, n + kn, 2 * n + kn, 2 * n + k))
+        faces.append((2 * n + k, 2 * n + kn, 3 * n + kn, 3 * n + k))
+        faces.append((3 * n + k, 3 * n + kn, kn, k))
 
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(verts, [], faces)
@@ -749,33 +754,46 @@ def add_beveled_screen_frame(parent, name, outer_w, outer_l, crest_w, crest_l, i
 
 def build_display_assembly(parent, mat_bezel, mat_cavity, mat_bulb_off, include_icon_glyph=False):
     """1:1 Wube 30x22 HR px 7x5 recessed dot-matrix display:
-    - Double-chamfered outer & inner 45-deg beveled steel bezel with 4 dark recessed corner screw holes
-    - Zero-specular pitch-black (luma ~4) recessed egg-crate waffle grid
-    - 35 glossy dark smoked-glass bulbs (pitch-black shadow side + single crisp upper-left specular pinpoint)
+    - Rounded-corner double-chamfered 45-deg beveled cast-steel bezel seated on a dark recessed shadow collar
+    - 8 perimeter raised screw/clamp bosses around all 4 sides (matching vanilla's edge screw bumps!)
+    - Zero-specular pitch-black (luma ~4) recessed egg-crate waffle grid + 35 glossy dark smoked-glass bulbs
     """
     disp_root = bpy.data.objects.new("DisplayAssembly", None)
     bpy.context.scene.collection.objects.link(disp_root)
     disp_root.location = SCREEN_LOCAL_POS
     disp_root.parent = parent
 
+    # Dark recessed shadow collar around the outside base of the bezel so the screen pops off the hull
+    add_box(disp_root, "DisplayShadowCollar", (0.585, 0.605, 0.016), (0.0, 0.0, -0.008), mat_cavity, bevel=0.006)
     # Zero-glare pitch-black cavity floor
-    add_box(disp_root, "DisplayBackplate", (0.48, 0.50, 0.024), (0.0, 0.0, 0.008), mat_cavity, bevel=0.0)
+    add_box(disp_root, "DisplayBackplate", (0.46, 0.48, 0.024), (0.0, 0.0, 0.008), mat_cavity, bevel=0.0)
 
-    # True double-beveled outer & inner 45-deg sloped steel frame (matches vanilla combinators 1:1!)
+    # Rounded-corner double-beveled outer & inner 45-deg sloped steel frame
     add_beveled_screen_frame(
         disp_root, "DisplayBeveledFrame",
-        outer_w=0.63, outer_l=0.65,
-        crest_w=0.57, crest_l=0.59,
-        inner_w=0.455, inner_l=0.475,
-        z_bot=-0.014, z_crest=0.064, z_floor=0.014,
+        outer_w=0.565, outer_l=0.585,
+        crest_w=0.515, crest_l=0.535,
+        inner_w=0.438, inner_l=0.458,
+        z_bot=-0.010, z_crest=0.062, z_floor=0.014,
         mat=mat_bezel, bevel=0.007,
     )
 
-    # Four dark recessed corner screw sockets + tiny steel pin heads (matching vanilla's dark corner rivets!)
-    for rx in (-0.254, 0.254):
-        for ry in (-0.264, 0.264):
-            add_cylinder(disp_root, f"RivetSocket_{rx}_{ry}", 0.020, 0.020, (rx, ry, 0.060), mat_cavity, vertices=10)
-            add_cylinder(disp_root, f"RivetPin_{rx}_{ry}", 0.011, 0.024, (rx, ry, 0.062), mat_bezel, vertices=8)
+    # Perimeter raised screw / clamp bosses around ALL 4 sides of the screen bezel (matching 10x vanilla zoom!)
+    # Left & right side bosses (2 per side sticking slightly proud of the outer chamfer)
+    for sx in (-1.0, 1.0):
+        for ly in (-0.135, 0.135):
+            bx = sx * 0.272
+            add_box(disp_root, f"SideClampBoss_{sx}_{ly}", (0.044, 0.056, 0.052), (bx, ly, 0.026), mat_bezel, bevel=0.006)
+            add_cylinder(disp_root, f"SideScrewPit_{sx}_{ly}", 0.013, 0.016, (sx * 0.266, ly, 0.052), mat_cavity, vertices=8)
+            add_cylinder(disp_root, f"SideScrewHead_{sx}_{ly}", 0.008, 0.020, (sx * 0.266, ly, 0.054), mat_bezel, vertices=8)
+
+    # Top & bottom edge bosses (2 per side aligned with the vertical steel straps!)
+    for sy in (-1.0, 1.0):
+        for lx in (-0.185, 0.185):
+            by = sy * 0.282
+            add_box(disp_root, f"EndClampBoss_{sy}_{lx}", (0.058, 0.044, 0.052), (lx, by, 0.026), mat_bezel, bevel=0.006)
+            add_cylinder(disp_root, f"EndScrewPit_{sy}_{lx}", 0.013, 0.016, (lx, sy * 0.274, 0.052), mat_cavity, vertices=8)
+            add_cylinder(disp_root, f"EndScrewHead_{sy}_{lx}", 0.008, 0.020, (lx, sy * 0.274, 0.054), mat_bezel, vertices=8)
 
     # Pitch-black egg-crate / waffle divider ribs separating every bulb cell so shadows hit true luma ~3-4!
     for c_div in range(6):
@@ -785,15 +803,16 @@ def build_display_assembly(parent, mat_bezel, mat_cavity, mat_bulb_off, include_
         dy = 0.1326 - r_div * 0.0884
         add_box(disp_root, f"GridH_{r_div}", (0.45, 0.016, 0.022), (0.0, dy, 0.020), mat_cavity, bevel=0.0)
 
+    # True 90-degree 3-step staircase waveform (tread-riser-tread-riser-tread, never looks like a '/' divide slash!)
     staircase_cells = {
-        (0, 4), (1, 4),
-        (1, 3), (2, 3),
-        (2, 2), (3, 2),
-        (3, 1), (4, 1),
+        (0, 4), (1, 4), (2, 4),
+        (2, 3),
+        (2, 2), (3, 2), (4, 2),
+        (4, 1),
         (4, 0), (5, 0), (6, 0),
     }
     mat_bulb_lit = (
-        make_emissive_material("IconBulbCyan", (0.18, 0.92, 1.0), strength=5.0)
+        make_emissive_material("IconBulbCyan", (0.02, 0.72, 1.0), strength=2.6)
         if include_icon_glyph
         else None
     )
@@ -818,272 +837,300 @@ def build_sequencer_rig(include_icon_glyph=False, fast_ao=True):
     ao_samples = 2 if fast_ao else 8
 
     mat_iron = make_weathered_metal_material(
-        "CastIron", (0.036, 0.034, 0.033), rust_color=(0.22, 0.058, 0.015),
-        rust_amount=0.52, dirt_amount=0.60, soot_amount=0.68, edge_wear=0.74,
-        metallic=0.76, roughness=0.56, specular=0.24, bump_strength=0.38, ao_samples=ao_samples,
+        "CastIron", (0.038, 0.036, 0.034), rust_color=(0.24, 0.060, 0.015),
+        edge_color=(0.76, 0.73, 0.68),
+        rust_amount=0.56, dirt_amount=0.62, soot_amount=0.72, edge_wear=0.72,
+        metallic=0.78, roughness=0.54, specular=0.28, bump_strength=0.38, ao_samples=ao_samples,
     )
     mat_gunmetal = make_weathered_metal_material(
-        "Gunmetal", (0.062, 0.059, 0.056), rust_color=(0.24, 0.065, 0.018),
-        rust_amount=0.56, dirt_amount=0.54, soot_amount=0.62, edge_wear=0.86,
-        metallic=0.82, roughness=0.46, specular=0.26, bump_strength=0.36, ao_samples=ao_samples,
+        "Gunmetal", (0.066, 0.063, 0.060), rust_color=(0.26, 0.068, 0.018),
+        edge_color=(0.82, 0.79, 0.74),
+        rust_amount=0.60, dirt_amount=0.56, soot_amount=0.66, edge_wear=0.84,
+        metallic=0.84, roughness=0.44, specular=0.32, bump_strength=0.36, ao_samples=ao_samples,
     )
     mat_steel = make_weathered_metal_material(
-        "SteelStrap", (0.24, 0.22, 0.20), rust_color=(0.26, 0.075, 0.022),
-        rust_amount=0.50, dirt_amount=0.42, soot_amount=0.50, edge_wear=0.90,
-        metallic=0.88, roughness=0.38, specular=0.36, bump_strength=0.24, ao_samples=ao_samples,
+        "SteelStrap", (0.28, 0.26, 0.24), rust_color=(0.28, 0.078, 0.022),
+        edge_color=(0.88, 0.85, 0.80),
+        rust_amount=0.52, dirt_amount=0.42, soot_amount=0.52, edge_wear=0.90,
+        metallic=0.88, roughness=0.34, specular=0.42, bump_strength=0.24, ao_samples=ao_samples,
     )
     mat_bezel = make_weathered_metal_material(
-        "ScreenBezelSteel", (0.50, 0.48, 0.45), rust_color=(0.26, 0.085, 0.028),
-        edge_color=(0.84, 0.82, 0.78),
-        rust_amount=0.28, dirt_amount=0.20, soot_amount=0.34, edge_wear=0.92,
-        metallic=0.88, roughness=0.32, specular=0.46, bump_strength=0.18, ao_samples=ao_samples,
+        "ScreenBezelSteel", (0.48, 0.46, 0.43), rust_color=(0.26, 0.085, 0.028),
+        edge_color=(0.92, 0.90, 0.86),
+        rust_amount=0.30, dirt_amount=0.22, soot_amount=0.38, edge_wear=0.92,
+        metallic=0.90, roughness=0.30, specular=0.50, bump_strength=0.18, ao_samples=ao_samples,
     )
     # Zero-specular pitch-black recessed screen & vent cavity (never reflects ambient sky -> true luma ~3-4!)
     mat_cavity = make_solid_material("ScreenCavityBlack", (0.002, 0.002, 0.003), metallic=0.0, roughness=0.96, specular=0.0)
     mat_brass = make_weathered_metal_material(
-        "WeatheredBrass", (0.66, 0.46, 0.14), rust_amount=0.28, dirt_amount=0.34, soot_amount=0.40, edge_wear=0.56,
-        metallic=0.90, roughness=0.34, specular=0.42, bump_strength=0.18, ao_samples=ao_samples,
+        "WeatheredBrass", (0.72, 0.50, 0.15), edge_color=(0.95, 0.82, 0.45),
+        rust_amount=0.28, dirt_amount=0.34, soot_amount=0.42, edge_wear=0.64,
+        metallic=0.92, roughness=0.30, specular=0.48, bump_strength=0.18, ao_samples=ao_samples,
     )
     mat_copper = make_weathered_metal_material(
-        "CopperTab", (0.72, 0.28, 0.10), rust_amount=0.26, dirt_amount=0.28, soot_amount=0.36, edge_wear=0.50,
-        metallic=0.90, roughness=0.32, specular=0.42, bump_strength=0.16, ao_samples=ao_samples,
+        "CopperTab", (0.76, 0.30, 0.10), edge_color=(0.95, 0.62, 0.38),
+        rust_amount=0.26, dirt_amount=0.28, soot_amount=0.38, edge_wear=0.58,
+        metallic=0.92, roughness=0.30, specular=0.48, bump_strength=0.16, ao_samples=ao_samples,
     )
     mat_phenolic = make_solid_material("PhenolicArc", (0.022, 0.038, 0.075), metallic=0.08, roughness=0.50, specular=0.18)
     mat_ceramic = make_weathered_insulator_material(
-        "WhiteCeramic", (0.70, 0.68, 0.63), dirt_color=(0.08, 0.06, 0.045),
-        roughness=0.36, specular=0.26, dirt_strength=0.50, bump_strength=0.08, ao_samples=ao_samples,
+        "WhiteCeramic", (0.72, 0.70, 0.64), dirt_color=(0.06, 0.045, 0.035),
+        roughness=0.34, specular=0.30, dirt_strength=0.56, bump_strength=0.09, ao_samples=ao_samples,
     )
     mat_red = make_weathered_insulator_material(
-        "WireRed", (0.35, 0.018, 0.012), dirt_color=(0.022, 0.005, 0.004),
-        roughness=0.48, specular=0.18, dirt_strength=0.64, bump_strength=0.14, ao_samples=ao_samples,
+        "WireRed", (0.38, 0.018, 0.012), dirt_color=(0.018, 0.004, 0.003),
+        roughness=0.38, specular=0.30, dirt_strength=0.68, bump_strength=0.15, ao_samples=ao_samples,
     )
     mat_green = make_weathered_insulator_material(
-        "WireGreen", (0.015, 0.20, 0.022), dirt_color=(0.005, 0.020, 0.006),
-        roughness=0.48, specular=0.18, dirt_strength=0.64, bump_strength=0.14, ao_samples=ao_samples,
+        "WireGreen", (0.015, 0.22, 0.022), dirt_color=(0.004, 0.016, 0.005),
+        roughness=0.38, specular=0.30, dirt_strength=0.68, bump_strength=0.15, ao_samples=ao_samples,
     )
-    # Dark smoked-glass off-bulb tuned to match vanilla screen interior (min~4, med~30, p90~72!)
-    mat_bulb_off = make_solid_material("BulbOff", (0.030, 0.033, 0.038), metallic=0.18, roughness=0.24, specular=0.92)
+    mat_black_wire = make_weathered_insulator_material(
+        "WireBlack", (0.026, 0.026, 0.028), dirt_color=(0.006, 0.005, 0.005),
+        roughness=0.40, specular=0.30, dirt_strength=0.50, bump_strength=0.10, ao_samples=ao_samples,
+    )
+    # Dark smoked-glass off-bulb tuned to match vanilla screen interior (min~4, med~29, p90~72!)
+    mat_bulb_off = make_solid_material("BulbOff", (0.028, 0.031, 0.036), metallic=0.18, roughness=0.24, specular=0.92)
     mat_led_off = make_solid_material("LedDomeOff", (0.055, 0.045, 0.032), metallic=0.08, roughness=0.16, specular=0.55)
 
-    # 1. Vanilla-calibrated independent downward-sloped input legs (South end: Y in [-0.88, -0.40])
-    # Meets the front hull downslope smoothly at Z=0.38 while leaving a crisp open central U-channel!
+    # 1. Sweet-spot vanilla-proportioned independent downward-sloped input legs (Y in [-0.85, -0.39])
     add_sloped_leg(
-        root, "InputLegLeft", x_center=-0.295, y_front=-0.88, y_back=-0.40,
-        width=0.33, z_front=0.17, z_back=0.38, mat=mat_gunmetal, bevel=0.018,
+        root, "InputLegLeft", x_center=-0.27, y_front=-0.85, y_back=-0.39,
+        width=0.29, z_front=0.16, z_back=0.37, mat=mat_gunmetal, bevel=0.018,
     )
     add_sloped_leg(
-        root, "InputLegRight", x_center=0.295, y_front=-0.88, y_back=-0.40,
-        width=0.33, z_front=0.17, z_back=0.38, mat=mat_gunmetal, bevel=0.018,
+        root, "InputLegRight", x_center=0.27, y_front=-0.85, y_back=-0.39,
+        width=0.29, z_front=0.16, z_back=0.37, mat=mat_gunmetal, bevel=0.018,
     )
-    # Bolted front foot flanges + twin brass/copper coolant pipes bridging the central leg bay
-    for sx in (-0.295, 0.295):
-        add_box(root, f"LegToeFlange_{sx}", (0.35, 0.08, 0.060), (sx, -0.87, 0.030), mat_iron, bevel=0.008)
-        for bx in (-0.11, 0.11):
-            add_cylinder(root, f"ToeBolt_{sx}_{bx}", 0.019, 0.026, (sx + bx, -0.87, 0.068), mat_steel, vertices=6)
-    add_box(root, "LegCrossBrace", (0.30, 0.22, 0.18), (0.0, -0.46, 0.09), mat_iron, bevel=0.012)
-    for pz in (0.14, 0.21):
+    for sx in (-0.27, 0.27):
+        add_box(root, f"LegToeFlange_{sx}", (0.31, 0.078, 0.058), (sx, -0.84, 0.029), mat_iron, bevel=0.008)
+        for bx in (-0.095, 0.095):
+            add_cylinder(root, f"ToeBolt_{sx}_{bx}", 0.017, 0.024, (sx + bx, -0.84, 0.064), mat_steel, vertices=6)
+    add_box(root, "LegCrossBrace", (0.28, 0.20, 0.17), (0.0, -0.45, 0.09), mat_iron, bevel=0.012)
+    for pz in (0.14, 0.205):
         add_cylinder(
-            root, f"LegBayPipe_{pz}", radius=0.022, depth=0.34, location=(0.0, -0.56, pz),
+            root, f"LegBayPipe_{pz}", radius=0.021, depth=0.30, location=(0.0, -0.54, pz),
             mat=mat_copper, vertices=12, rotation=(0.0, math.pi / 2.0, 0.0),
         )
-    add_box(root, "LegBayPipeClamp", (0.06, 0.06, 0.12), (0.0, -0.56, 0.175), mat_iron, bevel=0.005)
+    add_box(root, "LegBayPipeClamp", (0.055, 0.055, 0.115), (0.0, -0.54, 0.17), mat_iron, bevel=0.005)
 
-    # 2. Full vanilla-scale double-sloped armored main hull (1.0 x 1.68 tile visual envelope!)
-    # Lower chassis: solid vertical base spanning from behind the leg gap (-0.50) back to the rear prong deck (+0.74)
+    # 2. Sculpted, pinched Wube combinator chassis calibrated to exact vanilla height (76-79 px E/W) & width (68-70 px N/S):
+    # A) Sweet-spot central waist plinth (bot_w=0.90 -> Y_max=+33 px in East/West, matching Arithmetic +33 & Decider +34!)
     add_sloped_hull(
         root, "LowerHull",
-        bot_w=0.98, top_w=0.94,
-        y_bot_front=-0.50, y_bot_back=0.74,
-        y_top_front=-0.54, y_top_back=0.74,
-        z_bot=0.0, z_top=0.36, mat=mat_iron, bevel=0.020,
+        bot_w=0.90, top_w=0.84,
+        y_bot_front=-0.48, y_bot_back=0.48,
+        y_top_front=-0.54, y_top_back=0.53,
+        z_bot=0.0, z_top=0.35, mat=mat_iron, bevel=0.020,
     )
-    # Upper double-sloped glacis: flat horizontal top crown (Y in [-0.42, +0.44], extending clearly past screen on
-    # both sides!) with pronounced front downslope leading into the legs (-0.42 -> -0.66) AND pronounced rear
-    # downslope leading down to the rear output prongs (+0.44 -> +0.74)!
+    # B) Narrower stepped rear prong shelf (extended to Y=+0.72 at Z=0 so South height hits ~95 px like Arithmetic/Decider
+    #    while keeping cut-away rear corners w=0.64..0.70 so the rear neck stays pinched!)
+    add_sloped_hull(
+        root, "RearProngShelf",
+        bot_w=0.64, top_w=0.70,
+        y_bot_front=0.44, y_bot_back=0.72,
+        y_top_front=0.46, y_top_back=0.72,
+        z_bot=0.0, z_top=0.33, mat=mat_iron, bevel=0.016,
+    )
+    # C) Taller, compact raised central screen turret (Z_top=0.73 restores East/West vertical stature to ~77 px while
+    #    keeping the compact front/rear footprint so it stays sculpted instead of slab-sided!)
     add_sloped_hull(
         root, "UpperHull",
-        bot_w=0.94, top_w=0.90,
-        y_bot_front=-0.66, y_bot_back=0.74,
-        y_top_front=-0.42, y_top_back=0.44,
-        z_bot=0.32, z_top=0.68, mat=mat_gunmetal, bevel=0.026,
+        bot_w=0.84, top_w=0.79,
+        y_bot_front=-0.59, y_bot_back=0.50,
+        y_top_front=-0.37, y_top_back=0.29,
+        z_bot=0.32, z_top=0.73, mat=mat_gunmetal, bevel=0.024,
     )
 
-    # Two signature Wube vertical weathered-steel straps running over the flat crown and down BOTH front & rear slopes
-    for sx in (-0.21, 0.21):
+    # Two signature Wube vertical weathered-steel straps clamping over the turret slopes
+    for sx in (-0.185, 0.185):
         strap = add_sloped_hull(
             root, f"SteelStrap_{sx}",
-            bot_w=0.082, top_w=0.082,
-            y_bot_front=-0.67, y_bot_back=0.75,
-            y_top_front=-0.43, y_top_back=0.45,
-            z_bot=0.31, z_top=0.692, mat=mat_steel, bevel=0.008,
+            bot_w=0.076, top_w=0.076,
+            y_bot_front=-0.60, y_bot_back=0.51,
+            y_top_front=-0.38, y_top_back=0.30,
+            z_bot=0.315, z_top=0.740, mat=mat_steel, bevel=0.008,
         )
         strap.location.x = sx
-        for ry, rz in ((-0.49, 0.62), (-0.59, 0.46), (0.52, 0.62), (0.65, 0.46)):
-            add_cylinder(root, f"StrapBolt_{sx}_{ry}", 0.019, 0.028, (sx, ry, rz), mat_iron, vertices=6)
+        for ry, rz in ((-0.45, 0.63), (-0.54, 0.46), (0.37, 0.63), (0.46, 0.46)):
+            add_cylinder(root, f"StrapBolt_{sx}_{ry}", 0.018, 0.026, (sx, ry, rz), mat_iron, vertices=6)
 
-    # Rear downslope recessed louvered vent grate + corner rivets + circular gauge cap & lower exhaust pipe
-    add_box(root, "RearVentPlate", (0.36, 0.25, 0.048), (0.0, 0.60, 0.50), mat_bezel, bevel=0.008, rotation=(-0.86, 0.0, 0.0))
-    add_box(root, "RearVentRecess", (0.29, 0.18, 0.040), (0.0, 0.61, 0.506), mat_cavity, bevel=0.002, rotation=(-0.86, 0.0, 0.0))
-    for vx in (-0.10, -0.05, 0.0, 0.05, 0.10):
-        add_box(root, f"RearSlit_{vx}", (0.020, 0.16, 0.046), (vx, 0.615, 0.510), mat_steel, bevel=0.002, rotation=(-0.86, 0.0, 0.0))
-    # Rear lower pressure/oil cap + horizontal rear manifold pipe under crossbar
-    add_cylinder(root, "RearAccessCap", 0.068, 0.045, (-0.13, 0.72, 0.24), mat_steel, vertices=14, rotation=(math.pi / 2.0, 0.0, 0.0))
-    add_cylinder(root, "RearAccessCapCenter", 0.036, 0.056, (-0.13, 0.725, 0.24), mat_iron, vertices=12, rotation=(math.pi / 2.0, 0.0, 0.0))
-    add_cable(root, "RearLowerPipe", [(-0.34, 0.70, 0.12), (-0.20, 0.78, 0.11), (0.20, 0.78, 0.11), (0.34, 0.70, 0.12)], 0.028, mat_steel)
-    for px in (-0.16, 0.16):
-        add_box(root, f"RearPipeClamp_{px}", (0.045, 0.06, 0.07), (px, 0.76, 0.115), mat_iron, bevel=0.004)
+    # Signature Wube HORIZONTAL steel retaining bars directly under the screen (North & South) with dark shadow grooves!
+    for bar_name, by, shadow_y in (("FrontScreenCrossbar", -0.355, -0.375), ("RearScreenCrossbar", 0.275, 0.295)):
+        add_box(root, f"{bar_name}_Shadow", (0.55, 0.045, 0.032), (0.0, shadow_y, 0.720), mat_cavity, bevel=0.002)
+        add_box(root, bar_name, (0.54, 0.064, 0.048), (0.0, by, 0.738), mat_bezel, bevel=0.008)
+        for bx in (-0.235, -0.185, 0.185, 0.235):
+            add_cylinder(root, f"{bar_name}_Bolt_{bx}", 0.015, 0.022, (bx, by, 0.764), mat_iron, vertices=6)
 
-    # Front downslope bolted louver vent grate (between straps, matching vanilla Selector/Arithmetic detail!)
-    add_box(root, "FrontPlateFrame", (0.31, 0.20, 0.044), (0.0, -0.535, 0.505), mat_bezel, bevel=0.007, rotation=(0.98, 0.0, 0.0))
-    add_box(root, "FrontPlateRecess", (0.25, 0.14, 0.038), (0.0, -0.545, 0.510), mat_cavity, bevel=0.002, rotation=(0.98, 0.0, 0.0))
-    for fx in (-0.09, -0.045, 0.0, 0.045, 0.09):
-        add_box(root, f"FrontSlitBar_{fx}", (0.017, 0.13, 0.046), (fx, -0.548, 0.512), mat_steel, bevel=0.002, rotation=(0.98, 0.0, 0.0))
+    # Rear downslope recessed louvered vent grate + rear lower circular gauge cap & tucked exhaust pipe
+    add_box(root, "RearVentPlate", (0.32, 0.23, 0.044), (0.0, 0.40, 0.52), mat_bezel, bevel=0.007, rotation=(-0.92, 0.0, 0.0))
+    add_box(root, "RearVentRecess", (0.26, 0.17, 0.038), (0.0, 0.41, 0.526), mat_cavity, bevel=0.002, rotation=(-0.92, 0.0, 0.0))
+    for vx in (-0.088, -0.044, 0.0, 0.044, 0.088):
+        add_box(root, f"RearSlit_{vx}", (0.018, 0.15, 0.044), (vx, 0.414, 0.530), mat_steel, bevel=0.002, rotation=(-0.92, 0.0, 0.0))
+    add_cylinder(root, "RearAccessCap", 0.060, 0.042, (-0.11, 0.71, 0.20), mat_steel, vertices=14, rotation=(math.pi / 2.0, 0.0, 0.0))
+    add_cylinder(root, "RearAccessCapCenter", 0.032, 0.052, (-0.11, 0.715, 0.20), mat_iron, vertices=12, rotation=(math.pi / 2.0, 0.0, 0.0))
+    add_cable(root, "RearLowerPipe", [(-0.29, 0.69, 0.10), (-0.17, 0.76, 0.09), (0.17, 0.76, 0.09), (0.29, 0.69, 0.10)], 0.025, mat_steel)
+    for px in (-0.14, 0.14):
+        add_box(root, f"RearPipeClamp_{px}", (0.042, 0.055, 0.064), (px, 0.745, 0.095), mat_iron, bevel=0.004)
 
-    # Dark-iron horizontal armor belt seam + leg cheek armor plates & rivets
-    add_box(root, "HullWaistSeam", (0.97, 1.24, 0.032), (0.0, 0.11, 0.335), mat_iron, bevel=0.004)
-    for sx in (-0.46, 0.46):
-        add_box(root, f"LegCheekPlate_{sx}", (0.025, 0.30, 0.12), (sx, -0.64, 0.14), mat_iron, bevel=0.005)
-        for ry in (-0.74, -0.54):
-            add_cylinder(root, f"LegCheekBolt_{sx}_{ry}", 0.018, 0.034, (sx, ry, 0.14), mat_steel, vertices=6, rotation=(0.0, math.pi / 2.0, 0.0))
+    # Front downslope bolted louver vent grate (tucked cleanly below the new horizontal retaining bar!)
+    add_box(root, "FrontPlateFrame", (0.28, 0.19, 0.040), (0.0, -0.49, 0.515), mat_bezel, bevel=0.006, rotation=(1.04, 0.0, 0.0))
+    add_box(root, "FrontPlateRecess", (0.225, 0.13, 0.035), (0.0, -0.50, 0.520), mat_cavity, bevel=0.002, rotation=(1.04, 0.0, 0.0))
+    for fx in (-0.08, -0.04, 0.0, 0.04, 0.08):
+        add_box(root, f"FrontSlitBar_{fx}", (0.016, 0.12, 0.042), (fx, -0.503, 0.522), mat_steel, bevel=0.002, rotation=(1.04, 0.0, 0.0))
 
-    # Left (-X) Flank Mechanical Plumbing: radiator grate, heavy steel manifold pipe w/ collars, and upper access hatch
-    add_box(root, "LeftRadiatorFrame", (0.042, 0.44, 0.16), (-0.485, 0.04, 0.14), mat_steel, bevel=0.006)
-    add_box(root, "LeftRadiatorRecess", (0.036, 0.37, 0.105), (-0.495, 0.04, 0.14), mat_cavity, bevel=0.002)
-    for ry in (-0.12, -0.06, 0.0, 0.06, 0.12, 0.18):
-        add_box(root, f"LeftRadFin_{ry}", (0.044, 0.018, 0.10), (-0.498, ry, 0.14), mat_steel, bevel=0.002)
-    add_cable(root, "LeftSkirtPipe", [(-0.46, -0.46, 0.08), (-0.54, -0.34, 0.08), (-0.54, 0.46, 0.08), (-0.46, 0.58, 0.08)], 0.028, mat_steel)
-    for py in (-0.28, 0.08, 0.40):
-        add_cylinder(root, f"LeftPipeCollar_{py}", 0.038, 0.032, (-0.535, py, 0.08), mat_iron, vertices=12, rotation=(math.pi / 2.0, 0.0, 0.0))
-    add_box(root, "LeftAccessHatch", (0.036, 0.28, 0.16), (-0.468, 0.02, 0.44), mat_steel, bevel=0.006)
+    # Dark-iron waist seam + leg cheek armor plates & hex bolts
+    add_box(root, "HullWaistSeam", (0.86, 1.06, 0.028), (0.0, -0.02, 0.33), mat_iron, bevel=0.004)
+    for sx in (-0.415, 0.415):
+        add_box(root, f"LegCheekPlate_{sx}", (0.024, 0.28, 0.115), (sx, -0.62, 0.14), mat_iron, bevel=0.005)
+        for ry in (-0.72, -0.53):
+            add_cylinder(root, f"LegCheekBolt_{sx}_{ry}", 0.017, 0.032, (sx, ry, 0.14), mat_steel, vertices=6, rotation=(0.0, math.pi / 2.0, 0.0))
 
-    # Right (+X) Flank Flanking Details around Stepping Relay: lower manifold pipe, brass solenoid actuator, corner vents
-    add_cable(root, "RightSkirtPipe", [(0.45, -0.46, 0.075), (0.525, -0.34, 0.075), (0.525, 0.48, 0.075), (0.45, 0.60, 0.075)], 0.026, mat_steel)
-    for py in (-0.30, 0.42):
-        add_cylinder(root, f"RightPipeCollar_{py}", 0.036, 0.030, (0.52, py, 0.075), mat_iron, vertices=12, rotation=(math.pi / 2.0, 0.0, 0.0))
-    # Compact brass solenoid coil cylinder tucked below the stepping relay pawl pivot (drives the ratchet!)
-    add_cylinder(root, "RelaySolenoidCoil", 0.056, 0.15, (0.49, -0.25, 0.155), mat_copper, vertices=16, rotation=(math.pi / 2.0, 0.0, 0.0))
-    add_cylinder(root, "RelaySolenoidCapF", 0.064, 0.024, (0.49, -0.33, 0.155), mat_iron, vertices=14, rotation=(math.pi / 2.0, 0.0, 0.0))
-    add_cylinder(root, "RelaySolenoidCapB", 0.064, 0.024, (0.49, -0.17, 0.155), mat_iron, vertices=14, rotation=(math.pi / 2.0, 0.0, 0.0))
-    # Compact side vent grate behind the stepping relay on the +X rear flank
-    add_box(root, "RightRearVentFrame", (0.040, 0.18, 0.15), (0.482, 0.53, 0.22), mat_steel, bevel=0.005)
-    add_box(root, "RightRearVentRecess", (0.036, 0.13, 0.10), (0.490, 0.53, 0.22), mat_cavity, bevel=0.002)
-    for rz in (0.19, 0.22, 0.25):
-        add_box(root, f"RightRearSlit_{rz}", (0.044, 0.125, 0.015), (0.492, 0.53, rz), mat_steel, bevel=0.002)
+    # Left (-X) Flank Mechanical Plumbing: radiator grate, tucked manifold pipe w/ collars, access hatch
+    add_box(root, "LeftRadiatorFrame", (0.040, 0.40, 0.155), (-0.43, -0.02, 0.145), mat_steel, bevel=0.006)
+    add_box(root, "LeftRadiatorRecess", (0.034, 0.34, 0.10), (-0.438, -0.02, 0.145), mat_cavity, bevel=0.002)
+    for ry in (-0.15, -0.09, -0.03, 0.03, 0.09, 0.15):
+        add_box(root, f"LeftRadFin_{ry}", (0.042, 0.017, 0.095), (-0.442, ry, 0.145), mat_steel, bevel=0.002)
+    add_cable(root, "LeftSkirtPipe", [(-0.41, -0.42, 0.075), (-0.48, -0.30, 0.075), (-0.48, 0.36, 0.075), (-0.41, 0.47, 0.075)], 0.026, mat_steel)
+    for py in (-0.23, 0.04, 0.30):
+        add_cylinder(root, f"LeftPipeCollar_{py}", 0.035, 0.028, (-0.475, py, 0.075), mat_iron, vertices=12, rotation=(math.pi / 2.0, 0.0, 0.0))
+    add_box(root, "LeftAccessHatch", (0.034, 0.25, 0.16), (-0.41, -0.04, 0.46), mat_steel, bevel=0.006)
 
-    # 3. Vanilla-calibrated Ceramic Red/Green Terminal Prongs (aligned with inherited arithmetic-combinator wire points!)
+    # Right (+X) Flank Details around Stepping Relay: lower pipe, copper solenoid actuator, rear corner vent
+    add_cable(root, "RightSkirtPipe", [(0.41, -0.42, 0.07), (0.47, -0.30, 0.07), (0.47, 0.36, 0.07), (0.41, 0.47, 0.07)], 0.025, mat_steel)
+    for py in (-0.25, 0.31):
+        add_cylinder(root, f"RightPipeCollar_{py}", 0.033, 0.026, (0.465, py, 0.07), mat_iron, vertices=12, rotation=(math.pi / 2.0, 0.0, 0.0))
+    add_cylinder(root, "RelaySolenoidCoil", 0.052, 0.14, (0.43, -0.29, 0.155), mat_copper, vertices=16, rotation=(math.pi / 2.0, 0.0, 0.0))
+    add_cylinder(root, "RelaySolenoidCapF", 0.060, 0.022, (0.43, -0.36, 0.155), mat_iron, vertices=14, rotation=(math.pi / 2.0, 0.0, 0.0))
+    add_cylinder(root, "RelaySolenoidCapB", 0.060, 0.022, (0.43, -0.22, 0.155), mat_iron, vertices=14, rotation=(math.pi / 2.0, 0.0, 0.0))
+    add_box(root, "RightRearVentFrame", (0.038, 0.16, 0.145), (0.42, 0.41, 0.21), mat_steel, bevel=0.005)
+    add_box(root, "RightRearVentRecess", (0.034, 0.12, 0.095), (0.428, 0.41, 0.21), mat_cavity, bevel=0.002)
+    for rz in (0.18, 0.21, 0.24):
+        add_box(root, f"RightRearSlit_{rz}", (0.040, 0.11, 0.014), (0.431, 0.41, rz), mat_steel, bevel=0.002)
+
+    # 3. Vanilla-calibrated Ceramic Red/Green Terminal Prongs (standing out cleanly on the sculpted legs & rear shelf!)
     add_ceramic_terminal_post(
-        root, "InRed", (-0.295, -0.71, 0.24), mat_red, mat_iron, mat_ceramic, mat_steel,
+        root, "InRed", (-0.27, -0.69, 0.23), mat_red, mat_iron, mat_ceramic, mat_steel,
         rot_xyz=(math.radians(20.0), math.radians(-10.0), 0.0),
     )
     add_ceramic_terminal_post(
-        root, "InGreen", (0.295, -0.71, 0.24), mat_green, mat_iron, mat_ceramic, mat_steel,
+        root, "InGreen", (0.27, -0.69, 0.23), mat_green, mat_iron, mat_ceramic, mat_steel,
         rot_xyz=(math.radians(20.0), math.radians(10.0), 0.0),
     )
     add_ceramic_terminal_post(
-        root, "OutRed", (-0.285, 0.69, 0.23), mat_red, mat_iron, mat_ceramic, mat_steel,
+        root, "OutRed", (-0.265, 0.66, 0.25), mat_red, mat_iron, mat_ceramic, mat_steel,
         rot_xyz=(math.radians(-14.0), math.radians(-7.0), 0.0),
     )
     add_ceramic_terminal_post(
-        root, "OutGreen", (0.285, 0.69, 0.23), mat_green, mat_iron, mat_ceramic, mat_steel,
+        root, "OutGreen", (0.265, 0.66, 0.25), mat_green, mat_iron, mat_ceramic, mat_steel,
         rot_xyz=(math.radians(-14.0), math.radians(7.0), 0.0),
     )
-    add_box(root, "OutputCrossbar", (0.62, 0.050, 0.050), (0.0, 0.73, 0.43), mat_steel, bevel=0.008)
+    add_box(root, "OutputCrossbar", (0.58, 0.048, 0.048), (0.0, 0.70, 0.44), mat_steel, bevel=0.008)
 
-    # 4. Wube-Style Scattered Multi-Strand Red/Green Wiring Harness + Corrugated Brass Conduit & Clamps
-    # Cable entry ferrules (glands) on front glacis (surface: y = -0.66 + (z-0.32)*0.667) and flanks
+    # 4. Tight, Gritty Wube-Style Scattered Red/Green/Black Wiring Harness + Tucked Corrugated Brass Conduit
     for gx, gy, gz, rot in (
-        (-0.14, -0.62, 0.38, (0.98, 0.0, 0.0)),
-        (0.14, -0.62, 0.38, (0.98, 0.0, 0.0)),
-        (-0.06, -0.63, 0.365, (0.98, 0.0, 0.0)),
-        (0.06, -0.63, 0.365, (0.98, 0.0, 0.0)),
-        (0.47, -0.37, 0.30, (0.0, math.pi / 2.0, 0.0)),
-        (0.47, 0.39, 0.43, (0.0, math.pi / 2.0, 0.0)),
-        (-0.47, -0.14, 0.44, (0.0, math.pi / 2.0, 0.0)),
+        (-0.13, -0.58, 0.37, (1.04, 0.0, 0.0)),
+        (0.13, -0.58, 0.37, (1.04, 0.0, 0.0)),
+        (-0.055, -0.59, 0.355, (1.04, 0.0, 0.0)),
+        (0.055, -0.59, 0.355, (1.04, 0.0, 0.0)),
+        (0.415, -0.37, 0.29, (0.0, math.pi / 2.0, 0.0)),
+        (0.415, 0.34, 0.43, (0.0, math.pi / 2.0, 0.0)),
+        (-0.415, -0.18, 0.45, (0.0, math.pi / 2.0, 0.0)),
     ):
-        add_cylinder(root, f"CableGland_{gx}_{gy}_{gz}", 0.036, 0.048, (gx, gy, gz), mat_iron, vertices=10, rotation=rot)
+        add_cylinder(root, f"CableGland_{gx}_{gy}_{gz}", 0.033, 0.045, (gx, gy, gz), mat_iron, vertices=10, rotation=rot)
 
-    # Front-left double red harness (sweeping cleanly OUTSIDE the front glacis into the front junction glands!)
+    # Front-left double red harness + dark black internal jumper
     add_cable(
         root, "CableInRed_A",
-        [(-0.31, -0.68, 0.31), (-0.49, -0.66, 0.38), (-0.46, -0.60, 0.47), (-0.30, -0.62, 0.45), (-0.14, -0.63, 0.38)],
-        0.033, mat_red,
+        [(-0.285, -0.66, 0.30), (-0.44, -0.63, 0.38), (-0.41, -0.57, 0.46), (-0.26, -0.58, 0.43), (-0.13, -0.59, 0.37)],
+        0.031, mat_red,
     )
     add_cable(
         root, "CableInRed_B",
-        [(-0.26, -0.69, 0.29), (-0.20, -0.73, 0.35), (-0.12, -0.70, 0.39), (-0.06, -0.64, 0.365)],
-        0.024, mat_red,
-    )
-    # Front-right double green harness (sweeping cleanly OUTSIDE the front glacis!)
-    add_cable(
-        root, "CableInGreen_A",
-        [(0.31, -0.68, 0.31), (0.49, -0.66, 0.37), (0.46, -0.60, 0.46), (0.30, -0.62, 0.44), (0.14, -0.63, 0.38)],
-        0.033, mat_green,
-    )
-    add_cable(
-        root, "CableInGreen_B",
-        [(0.26, -0.69, 0.29), (0.20, -0.73, 0.35), (0.12, -0.70, 0.39), (0.06, -0.64, 0.365)],
-        0.024, mat_green,
-    )
-    # Front-right lower green loop curving cleanly around leg cheek into socket in front of stepping relay
-    add_cable(
-        root, "CableSideGreenFront",
-        [(0.34, -0.70, 0.27), (0.51, -0.66, 0.24), (0.54, -0.49, 0.28), (0.47, -0.37, 0.30)],
-        0.027, mat_green,
-    )
-    # Rear-right green loops arcing cleanly OUTSIDE the rear-right shoulder, BEHIND stepping relay
-    add_cable(
-        root, "CableOutGreen_A",
-        [(0.285, 0.67, 0.32), (0.49, 0.64, 0.43), (0.55, 0.50, 0.48), (0.53, 0.41, 0.44), (0.46, 0.39, 0.43)],
-        0.031, mat_green,
-    )
-    add_cable(
-        root, "CableOutGreen_B",
-        [(0.26, 0.68, 0.29), (0.38, 0.77, 0.25), (0.52, 0.66, 0.23), (0.47, 0.48, 0.22)],
-        0.023, mat_green,
-    )
-    # Rear-left bold red loops arching cleanly OUTSIDE the -X flank (classic Arithmetic/Decider silhouette!)
-    add_cable(
-        root, "CableOutRed_A",
-        [(-0.285, 0.67, 0.32), (-0.50, 0.58, 0.52), (-0.55, 0.32, 0.61), (-0.52, 0.04, 0.52), (-0.46, -0.14, 0.44)],
-        0.033, mat_red,
-    )
-    add_cable(
-        root, "CableOutRed_B",
-        [(-0.26, 0.67, 0.30), (-0.48, 0.62, 0.38), (-0.54, 0.40, 0.37), (-0.47, 0.20, 0.34)],
-        0.024, mat_red,
-    )
-    # Rear crossbar bridge jumpers behind the rear vent deck
-    add_cable(
-        root, "CableRearRed",
-        [(-0.26, 0.67, 0.31), (-0.17, 0.75, 0.37), (-0.06, 0.71, 0.39), (-0.08, 0.61, 0.40)],
+        [(-0.24, -0.67, 0.28), (-0.18, -0.71, 0.34), (-0.11, -0.66, 0.37), (-0.055, -0.60, 0.355)],
         0.022, mat_red,
     )
     add_cable(
-        root, "CableRearGreen",
-        [(0.26, 0.67, 0.31), (0.17, 0.75, 0.36), (0.06, 0.71, 0.38), (0.08, 0.61, 0.40)],
+        root, "CableFrontBlackL",
+        [(-0.26, -0.65, 0.26), (-0.36, -0.54, 0.34), (-0.23, -0.55, 0.37)],
+        0.018, mat_black_wire,
+    )
+    # Front-right double green harness
+    add_cable(
+        root, "CableInGreen_A",
+        [(0.285, -0.66, 0.30), (0.44, -0.63, 0.37), (0.41, -0.57, 0.45), (0.26, -0.58, 0.42), (0.13, -0.59, 0.37)],
+        0.031, mat_green,
+    )
+    add_cable(
+        root, "CableInGreen_B",
+        [(0.24, -0.67, 0.28), (0.18, -0.71, 0.34), (0.11, -0.66, 0.37), (0.055, -0.60, 0.355)],
         0.022, mat_green,
     )
-    # Corrugated ribbed brass conduit snaking along the left (-X) flank with iron end sockets
+    # Front-right lower green loop around leg cheek into socket in front of stepping relay
+    add_cable(
+        root, "CableSideGreenFront",
+        [(0.30, -0.68, 0.26), (0.45, -0.63, 0.23), (0.47, -0.48, 0.27), (0.415, -0.37, 0.29)],
+        0.025, mat_green,
+    )
+    # Rear-right green loops arcing cleanly over the stepped rear shelf BEHIND stepping relay
+    add_cable(
+        root, "CableOutGreen_A",
+        [(0.265, 0.64, 0.33), (0.41, 0.58, 0.44), (0.46, 0.45, 0.49), (0.45, 0.37, 0.44), (0.405, 0.34, 0.43)],
+        0.029, mat_green,
+    )
+    add_cable(
+        root, "CableOutGreen_B",
+        [(0.24, 0.65, 0.30), (0.33, 0.74, 0.22), (0.44, 0.60, 0.21), (0.41, 0.44, 0.22)],
+        0.022, mat_green,
+    )
+    # Rear-left bold red loops arching over the -X flank (adds vanilla's classic upper cable arch in East/West too!)
+    add_cable(
+        root, "CableOutRed_A",
+        [(-0.265, 0.64, 0.33), (-0.43, 0.53, 0.56), (-0.475, 0.24, 0.67), (-0.45, -0.02, 0.56), (-0.405, -0.18, 0.45)],
+        0.032, mat_red,
+    )
+    add_cable(
+        root, "CableOutRed_B",
+        [(-0.24, 0.64, 0.31), (-0.40, 0.56, 0.41), (-0.46, 0.33, 0.40), (-0.41, 0.14, 0.38)],
+        0.023, mat_red,
+    )
+    add_cable(
+        root, "CableSideBlackL",
+        [(-0.25, 0.62, 0.29), (-0.36, 0.50, 0.43), (-0.42, 0.10, 0.47), (-0.40, -0.08, 0.42)],
+        0.018, mat_black_wire,
+    )
+    # Low-hanging rear jumper loops under the rear prongs (grounds South view just like Arithmetic/Decider/Selector!)
+    add_cable(
+        root, "CableRearRed",
+        [(-0.24, 0.65, 0.30), (-0.22, 0.77, 0.14), (-0.08, 0.76, 0.13), (-0.07, 0.69, 0.22)],
+        0.023, mat_red,
+    )
+    add_cable(
+        root, "CableRearGreen",
+        [(0.24, 0.65, 0.30), (0.22, 0.77, 0.14), (0.08, 0.76, 0.13), (0.07, 0.69, 0.22)],
+        0.023, mat_green,
+    )
+    # Tucked corrugated ribbed brass conduit snaking along the left (-X) flank
     add_corrugated_brass_hose(
         root, "BrassConduitHose",
-        [(-0.46, 0.34, 0.22), (-0.58, 0.00, 0.25), (-0.46, -0.34, 0.22)],
-        0.040, mat_brass, mat_iron, num_ribs=10,
+        [(-0.41, 0.30, 0.23), (-0.505, -0.03, 0.255), (-0.41, -0.34, 0.23)],
+        0.037, mat_brass, mat_iron, num_ribs=9,
     )
-    # Steel cable-clamp collars pinning the side harnesses cleanly to the hull
-    for cx, cy, cz in ((-0.52, 0.30, 0.56), (-0.44, -0.60, 0.43), (0.44, -0.60, 0.42), (0.52, 0.50, 0.46)):
-        add_box(root, f"CableClamp_{cx}_{cy}", (0.055, 0.042, 0.055), (cx, cy, cz), mat_steel, bevel=0.004)
+    # Steel cable-clamp collars pinning the harnesses cleanly to the hull
+    for cx, cy, cz in ((-0.455, 0.24, 0.62), (-0.39, -0.56, 0.43), (0.39, -0.56, 0.42), (0.44, 0.45, 0.47)):
+        add_box(root, f"CableClamp_{cx}_{cy}", (0.052, 0.040, 0.052), (cx, cy, cz), mat_steel, bevel=0.004)
 
     # 5. Stage 2: Side-Protruding C.P. Clare Stepping Relay on +X flank just under the flat top deck!
     build_stepping_relay_side(root, mat_iron, mat_steel, mat_brass, mat_copper, mat_phenolic)
 
-    # 6. Stage 3: 4+4 Top-Shoulder Domed Indicator LEDs mounted on bolted steel indicator bars!
-    for sx in (-0.385, 0.385):
-        add_box(root, f"LedBarPlate_{sx}", (0.105, 0.74, 0.022), (sx, 0.005, 0.680), mat_iron, bevel=0.005)
+    # 6. Stage 3: Sleeker 4+4 Top-Shoulder Domed Indicator LEDs mounted on bolted steel indicator bars!
+    for sx in (-0.355, 0.355):
+        add_box(root, f"LedBarPlate_{sx}", (0.078, 0.62, 0.020), (sx, -0.04, 0.726), mat_iron, bevel=0.004)
     mat_icon_led = make_emissive_material("IconLedGreen", (0.15, 1.0, 0.32), strength=5.0) if include_icon_glyph else None
     for idx, (lx, ly, lz) in enumerate(LED_LOCAL_POSITIONS):
-        add_cylinder(root, f"LedBezel_{idx}", 0.044, 0.032, (lx, ly, lz - 0.004), mat_steel, vertices=14)
+        add_cylinder(root, f"LedBezel_{idx}", 0.036, 0.028, (lx, ly, lz - 0.004), mat_steel, vertices=14)
         lens_mat = mat_icon_led if (include_icon_glyph and idx == 0) else mat_led_off
-        add_sphere(root, f"LedDome_{idx}", 0.031, (lx, ly, lz + 0.014), lens_mat)
+        add_sphere(root, f"LedDome_{idx}", 0.025, (lx, ly, lz + 0.012), lens_mat)
 
     # 7. Centered Flat Horizontal Wube 7x5 Recessed LED Bulb Matrix Display
     disp = build_display_assembly(root, mat_bezel, mat_cavity, mat_bulb_off, include_icon_glyph=include_icon_glyph)
@@ -1128,12 +1175,12 @@ def setup_scene_camera_and_lights(
     # True overhead-upper-left directional Wube key sun (avoiding flat front-flash so right flanks, under-cables,
     # and lower slopes drop into deep dramatic Wube shadows: p05~12, p25~36, med~62, p95~152!)
     sun_data = bpy.data.lights.new(name="KeySun", type="SUN")
-    sun_data.energy = 6.8
+    sun_data.energy = 7.4
     sun_data.color = (1.0, 0.96, 0.90)
     sun_data.angle = math.radians(4.2)
     sun_obj = bpy.data.objects.new(name="KeySun", object_data=sun_data)
     scene.collection.objects.link(sun_obj)
-    sun_obj.rotation_euler = Euler((math.radians(2.0), math.radians(-44.0), math.radians(8.0)), "XYZ")
+    sun_obj.rotation_euler = Euler((math.radians(4.0), math.radians(-43.0), math.radians(8.0)), "XYZ")
 
     # Restrained warm fill bounce (keeps shadows readable at luma ~15-35 without washing out contrast!)
     fill_data = bpy.data.lights.new(name="FillLight", type="SUN")
@@ -1191,10 +1238,10 @@ DIGIT_3X5 = {
 
 STAIRCASE_7X5 = [
     "0000111",
-    "0001100",
-    "0011000",
-    "0110000",
-    "1100000",
+    "0000100",
+    "0011100",
+    "0010000",
+    "1110000",
 ]
 
 
@@ -1281,27 +1328,272 @@ def render_4way_sheets(entity_out, shadow_out, samples=64, fast_ao=False):
     shadow_sheet.save(shadow_out)
 
 
+def build_icon_rig(fast_ao=False):
+    """Dedicated Wube-proportioned 64x64 inventory/crafting icon rig (reverse-engineered from base/*-combinator.png):
+    - Fills 64x58 px (area ~2,950 px2) edge-to-edge just like Arithmetic, Decider, and Selector icons
+    - Two prominent vertical steel mounting straps visible ABOVE (y~5..12) and BELOW (y~38..52, with round rivets)
+      the 33x26 px rounded cast-steel 7x5 screen bezel (seated at y~12..38 just like Arithmetic/Decider/Selector!)
+    - Crisp, bold 2-bulb-thick electric-cyan 3-step staircase inside the zero-glare pitch-black screen cavity
+    - Chunky left input legs + bold angled Red/Green ceramic posts & right crossbar posts hugging the dark iron hull
+    - Hero-scaled brass & copper C.P. Clare stepping relay tucked cleanly into the lower-front bay
+    """
+    root = bpy.data.objects.new("StepSequencerIconRoot", None)
+    bpy.context.scene.collection.objects.link(root)
+
+    ao_samples = 3 if fast_ao else 8
+
+    # Rich dark forged charcoal-iron + warm rust + bright chipped silver edges & gleaming brass
+    # (calibrated to vanilla icon curve: p10 ~ 24, med ~ 82, p75 ~ 132, p95 ~ 194!)
+    mat_iron = make_weathered_metal_material(
+        "IconCastIron", (0.035, 0.033, 0.031), rust_color=(0.28, 0.074, 0.018),
+        edge_color=(0.86, 0.83, 0.78),
+        rust_amount=0.56, dirt_amount=0.54, soot_amount=0.68, edge_wear=0.80,
+        metallic=0.78, roughness=0.50, specular=0.32, bump_strength=0.36, ao_samples=ao_samples,
+    )
+    mat_gunmetal = make_weathered_metal_material(
+        "IconGunmetal", (0.058, 0.055, 0.052), rust_color=(0.32, 0.084, 0.022),
+        edge_color=(0.90, 0.87, 0.82),
+        rust_amount=0.58, dirt_amount=0.50, soot_amount=0.60, edge_wear=0.86,
+        metallic=0.84, roughness=0.42, specular=0.36, bump_strength=0.34, ao_samples=ao_samples,
+    )
+    mat_steel = make_weathered_metal_material(
+        "IconSteelStrap", (0.34, 0.31, 0.28), rust_color=(0.34, 0.095, 0.026),
+        edge_color=(0.96, 0.93, 0.88),
+        rust_amount=0.48, dirt_amount=0.34, soot_amount=0.44, edge_wear=0.94,
+        metallic=0.88, roughness=0.32, specular=0.48, bump_strength=0.22, ao_samples=ao_samples,
+    )
+    mat_bezel = make_weathered_metal_material(
+        "IconBezelSteel", (0.56, 0.54, 0.50), rust_color=(0.28, 0.09, 0.03),
+        edge_color=(0.98, 0.96, 0.92),
+        rust_amount=0.24, dirt_amount=0.18, soot_amount=0.32, edge_wear=0.95,
+        metallic=0.90, roughness=0.28, specular=0.54, bump_strength=0.14, ao_samples=ao_samples,
+    )
+    mat_cavity = make_solid_material("IconCavityBlack", (0.002, 0.002, 0.003), metallic=0.0, roughness=0.98, specular=0.0)
+    mat_brass = make_weathered_metal_material(
+        "IconBrass", (0.85, 0.60, 0.19), edge_color=(1.0, 0.92, 0.58),
+        rust_amount=0.20, dirt_amount=0.22, soot_amount=0.30, edge_wear=0.76,
+        metallic=0.92, roughness=0.25, specular=0.58, bump_strength=0.14, ao_samples=ao_samples,
+    )
+    mat_copper = make_weathered_metal_material(
+        "IconCopper", (0.88, 0.37, 0.13), edge_color=(1.0, 0.72, 0.46),
+        rust_amount=0.18, dirt_amount=0.20, soot_amount=0.28, edge_wear=0.70,
+        metallic=0.92, roughness=0.25, specular=0.58, bump_strength=0.12, ao_samples=ao_samples,
+    )
+    mat_phenolic = make_solid_material("IconPhenolic", (0.025, 0.052, 0.105), metallic=0.08, roughness=0.44, specular=0.22)
+    mat_ceramic = make_weathered_insulator_material(
+        "IconCeramic", (0.86, 0.84, 0.79), dirt_color=(0.09, 0.07, 0.05),
+        roughness=0.28, specular=0.40, dirt_strength=0.38, bump_strength=0.06, ao_samples=ao_samples,
+    )
+    mat_red = make_weathered_insulator_material(
+        "IconRed", (0.68, 0.032, 0.020), dirt_color=(0.05, 0.008, 0.006),
+        roughness=0.30, specular=0.38, dirt_strength=0.40, bump_strength=0.08, ao_samples=ao_samples,
+    )
+    mat_green = make_weathered_insulator_material(
+        "IconGreen", (0.028, 0.48, 0.045), dirt_color=(0.008, 0.04, 0.010),
+        roughness=0.30, specular=0.38, dirt_strength=0.40, bump_strength=0.08, ao_samples=ao_samples,
+    )
+    mat_bulb_off = make_solid_material("IconBulbOff", (0.028, 0.032, 0.038), metallic=0.18, roughness=0.24, specular=0.90)
+    mat_led_off = make_solid_material("IconLedOff", (0.07, 0.058, 0.040), metallic=0.10, roughness=0.18, specular=0.55)
+    mat_led_on = make_emissive_material("IconLedOnGreen", (0.12, 1.0, 0.28), strength=3.8)
+
+    # Note on East orientation (rot_z = -pi/2):
+    #   Local -Y -> Left  (input legs & Red/Green input prongs)
+    #   Local +Y -> Right (output Red/Green prongs & crossbar)
+    #   Local -X -> Up / Back shoulder (away from camera: top strap ears!)
+    #   Local +X -> Down / Front slope (toward camera: lower riveted straps & C.P. Clare stepping relay!)
+
+    # 1. Chunky Wube-icon left input legs (Local -Y -> Left; Local -X = upper leg, Local +X = lower leg)
+    for sx in (-0.32, 0.32):
+        add_sloped_leg(
+            root, f"IconLeg_{sx}", x_center=sx, y_front=-0.74, y_back=-0.26,
+            width=0.35, z_front=0.18, z_back=0.46, mat=mat_gunmetal, bevel=0.022,
+        )
+        add_box(root, f"IconToe_{sx}", (0.37, 0.09, 0.07), (sx, -0.73, 0.035), mat_iron, bevel=0.010)
+
+    # 2. Compact, tall, dark charcoal-iron hero chassis
+    add_sloped_hull(
+        root, "IconLowerHull",
+        bot_w=1.10, top_w=1.04,
+        y_bot_front=-0.42, y_bot_back=0.50,
+        y_top_front=-0.48, y_top_back=0.54,
+        z_bot=0.0, z_top=0.42, mat=mat_iron, bevel=0.024,
+    )
+    add_sloped_hull(
+        root, "IconUpperHull",
+        bot_w=1.04, top_w=0.96,
+        y_bot_front=-0.52, y_bot_back=0.52,
+        y_top_front=-0.42, y_top_back=0.40,
+        z_bot=0.38, z_top=0.82, mat=mat_gunmetal, bevel=0.028,
+    )
+
+    # Subtle raised gunmetal crown rib between the two upper straps (matching Selector's top ridge, no black hole!)
+    add_box(root, "IconTopCrownRib", (0.08, 0.28, 0.032), (-0.42, -0.01, 0.826), mat_iron, bevel=0.008)
+
+    # 3. Signature Wube Vertical Steel Mounting Straps above AND just below the screen bezel (Local Y = -0.20, +0.18)!
+    #    IMPORTANT: pass `rotation=...` directly into add_box/add_cylinder (transform_apply bakes location in Blender 3.0!)
+    for sy in (-0.20, 0.18):
+        # Upper strap ear poking clearly above the back-top ridge (Local X in [-0.54, -0.16], Z up to 0.865!)
+        add_box(root, f"IconUpperStrapTop_{sy}", (0.38, 0.115, 0.064), (-0.34, sy, 0.832), mat_steel, bevel=0.012)
+        add_box(root, f"IconUpperStrapBack_{sy}", (0.12, 0.115, 0.22), (-0.49, sy, 0.74), mat_steel, bevel=0.012)
+        add_cylinder(root, f"IconUpperRivet_{sy}", 0.025, 0.024, (-0.39, sy, 0.868), mat_bezel, vertices=12)
+
+        # Short lower strap tab + round rivet right beneath the screen bezel (above the stepping relay arch!)
+        add_box(
+            root, f"IconLowerStrap_{sy}", (0.15, 0.112, 0.062), (0.45, sy, 0.765),
+            mat_steel, bevel=0.010, rotation=(0.0, math.radians(24.0), 0.0),
+        )
+        add_cylinder(
+            root, f"IconLowerRivet_{sy}", 0.025, 0.028, (0.47, sy, 0.790),
+            mat_bezel, vertices=12, rotation=(0.0, math.radians(24.0), 0.0),
+        )
+
+    # Horizontal retaining bar directly across the front shoulder under the screen bezel
+    add_box(root, "IconScreenRetainerBar", (0.055, 0.78, 0.048), (0.44, -0.01, 0.79), mat_steel, bevel=0.008)
+
+    # 4. Bold, chunky Ceramic Terminal Prongs hugging left & right edges (matching vanilla icon prongs!)
+    for name_p, loc, rmat, rot in (
+        ("IconInRed", (-0.32, -0.59, 0.29), mat_red, (math.radians(24.0), math.radians(-14.0), 0.0)),
+        ("IconInGreen", (0.33, -0.59, 0.27), mat_green, (math.radians(24.0), math.radians(14.0), 0.0)),
+        ("IconOutRed", (-0.31, 0.54, 0.31), mat_red, (math.radians(-18.0), math.radians(-10.0), 0.0)),
+        ("IconOutGreen", (0.32, 0.54, 0.28), mat_green, (math.radians(-18.0), math.radians(10.0), 0.0)),
+    ):
+        p = add_ceramic_terminal_post(root, name_p, loc, rmat, mat_iron, mat_ceramic, mat_steel, rot_xyz=rot)
+        p.scale = (1.28, 1.28, 1.18)
+    add_box(root, "IconOutCrossbar", (0.70, 0.062, 0.062), (0.0, 0.59, 0.52), mat_steel, bevel=0.010)
+
+    # Restrained, chunky short wire leads right at the input posts (matching vanilla's clean uncluttered icon!)
+    add_cable(root, "IconLeadRed", [(-0.32, -0.54, 0.37), (-0.45, -0.46, 0.45), (-0.39, -0.37, 0.47)], 0.040, mat_red)
+    add_cable(root, "IconLeadGreen", [(0.33, -0.54, 0.35), (0.47, -0.46, 0.42), (0.41, -0.37, 0.44)], 0.040, mat_green)
+
+    # 5. Hero-scaled C.P. Clare Stepping Relay on the +X lower-front flank, tilted -22 deg upward toward camera!
+    relay = build_stepping_relay_side(root, mat_iron, mat_steel, mat_brass, mat_copper, mat_phenolic)
+    relay.location = (0.52, -0.01, 0.34)
+    relay.scale = (1.24, 1.38, 1.38)
+    relay.rotation_euler = Euler((0.0, math.radians(-22.0), 0.0), "XYZ")
+
+    # 6. 4+4 Bold Top-Shoulder LEDs flanking left & right of the screen bezel (with Step 1 glowing bright emerald!)
+    icon_leds = [
+        (-0.26, -0.39, 0.828), (-0.07, -0.39, 0.828), (0.12, -0.39, 0.828), (0.31, -0.39, 0.828),
+        (-0.26, 0.37, 0.828), (-0.07, 0.37, 0.828), (0.12, 0.37, 0.828), (0.31, 0.37, 0.828),
+    ]
+    for idx, (lx, ly, lz) in enumerate(icon_leds):
+        add_cylinder(root, f"IconLedBez_{idx}", 0.038, 0.030, (lx, ly, lz - 0.004), mat_steel, vertices=14)
+        dome = add_sphere(root, f"IconLedDome_{idx}", 0.027, (lx, ly, lz + 0.012), mat_led_on if idx == 0 else mat_led_off)
+        if idx == 0:
+            dome.visible_glossy = False
+            dome.visible_diffuse = False
+
+    # 7. Hero-scaled (1.22x) Rounded Cast-Steel 7x5 Display shifted forward (+X = +0.10) so the upper steel straps
+    #    and top hull ridge show clearly above the screen (y ~ 12..38, matching Arithmetic/Decider/Selector 1:1!)
+    disp = build_display_assembly(root, mat_bezel, mat_cavity, mat_bulb_off, include_icon_glyph=False)
+    disp.location = (0.10, -0.01, 0.832)
+    disp.scale = (1.22, 1.22, 1.18)
+
+    # Upgrade the icon's 7x5 glyph to a bold, 2-bulb-thick 15-bulb ascending staircase that reads instantly at 32x32,
+    # with glossy/diffuse bounce disabled so ZERO cyan bleeds onto the silver steel bezel!
+    bold_icon_staircase = {
+        (4, 0), (5, 0), (6, 0),
+        (4, 1), (5, 1),
+        (2, 2), (3, 2), (4, 2), (5, 2),
+        (2, 3), (3, 3),
+        (0, 4), (1, 4), (2, 4), (3, 4),
+    }
+    mat_icon_cyan = make_emissive_material("IconBulbBoldCyan", (0.04, 0.84, 1.0), strength=3.4)
+    for child in list(disp.children):
+        if child.name.startswith("Bulb_"):
+            parts = child.name.split("_")
+            col, row = int(parts[1]), int(parts[2])
+            if (col, row) in bold_icon_staircase:
+                child.data.materials[0] = mat_icon_cyan
+                child.scale = (1.22, 1.22, 1.15)
+                child.visible_glossy = False
+                child.visible_diffuse = False
+
+    return root, disp
+
+
+def overlay_crisp_icon_staircase(icon_256):
+    """Reinforces vivid electric-cyan saturation (#00d8ff .. #88fbff core) on the lit 7x5 icon bulbs
+    without bleeding any glow onto the surrounding silver steel bezel!
+    """
+    rgba = icon_256.convert("RGBA")
+    px = rgba.load()
+    w, h = rgba.size
+    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            # Strictly match direct emissive cyan bulb pixels (visible_glossy=False prevents bezel reflections)
+            if a > 220 and b > 175 and g > 145 and (b - r) > 75:
+                t = min(1.0, max(0.0, (r - 15) / 220.0))
+                nr = int(12 + 165 * (t ** 2.0))
+                ng = int(218 + 37 * t)
+                nb = 255
+                px[x, y] = (nr, ng, nb, a)
+                glow.putpixel((x, y), (0, 200, 255, 115))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=2.2))
+    return Image.alpha_composite(rgba, glow)
+
+
 def render_inventory_icon(icon_out, icon_64_preview_out=None, samples=64, fast_ao=False):
-    """Bold East-facing 4-mipmap inventory/crafting icon matching vanilla combinator icons."""
+    """Bold East-facing 4-mipmap inventory/crafting icon calibrated 1:1 to vanilla combinator icons."""
     os.makedirs(TMP_DIR, exist_ok=True)
     clear_scene()
-    root, disp = build_sequencer_rig(include_icon_glyph=True, fast_ao=fast_ao)
+    root, disp = build_icon_rig(fast_ao=fast_ao)
     set_orientation(root, disp, -math.pi / 2.0)
-    cam = setup_scene_camera_and_lights(ortho_scale=2.05, res_x=256, res_y=256, square_tiles=False, samples=samples)
-    cam.location = (0.02, -10.0, 10.38)
+    # Gentle 6-deg tilt toward the 33-deg studio camera so all 5 bulb rows clear the lower bezel cleanly
+    disp.rotation_euler = Euler((math.radians(6.0), 0.0, math.pi / 2.0), "XYZ")
+
+    cam = setup_scene_camera_and_lights(ortho_scale=1.68, res_x=256, res_y=256, square_tiles=False, samples=samples)
+    # Steeper 33-deg-from-vertical studio icon angle (matching vanilla combinator icons!)
+    cam.location = (-0.01, -6.5, 10.0)
+    cam.rotation_euler = Euler((math.radians(33.0), 0.0, 0.0), "XYZ")
+
+    # Calibrated dark-iron studio icon lighting (hitting vanilla icon luma: p10~24, med~84, p75~135, p95~195)
+    bpy.context.scene.view_settings.exposure = 0.16
+    bg = bpy.context.scene.world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs["Color"].default_value = (0.095, 0.092, 0.088, 1.0)
+        bg.inputs["Strength"].default_value = 0.55
+    key_sun = bpy.data.objects.get("KeySun")
+    if key_sun:
+        key_sun.data.energy = 8.8
+        key_sun.rotation_euler = Euler((math.radians(14.0), math.radians(-36.0), math.radians(10.0)), "XYZ")
+    fill_sun = bpy.data.objects.get("FillLight")
+    if fill_sun:
+        fill_sun.data.energy = 0.50
 
     raw_path = os.path.join(TMP_DIR, "icon_256.png")
     bpy.context.scene.render.filepath = raw_path
     bpy.ops.render.render(write_still=True)
 
-    base = Image.open(raw_path).convert("RGBA")
+    base = overlay_crisp_icon_staircase(Image.open(raw_path).convert("RGBA"))
+    # Auto-frame tightly to 64x58 px (with 1 px horizontal & 3-5 px vertical margin matching Arithmetic/Selector!)
+    alpha = base.getchannel("A").point(lambda a: 255 if a >= 24 else 0)
+    bb = alpha.getbbox()
+    if bb:
+        cropped = base.crop(bb)
+        cw, ch = cropped.size
+        # Fit into 63 x 58 target box inside 64x64 (preserving aspect ratio, centered at y ~ 33.5 like vanilla!)
+        scale = min(63.5 / cw, 58.0 / ch)
+        nw = max(1, min(64, int(round(cw * scale))))
+        nh = max(1, min(64, int(round(ch * scale))))
+        resized64 = cropped.resize((nw, nh), Image.LANCZOS)
+        framed64 = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        ox = (64 - nw) // 2
+        oy = 5 + max(0, (57 - nh) // 2)
+        framed64.paste(resized64, (ox, min(64 - nh, oy)))
+    else:
+        framed64 = base.resize((64, 64), Image.LANCZOS)
+
     if icon_64_preview_out:
-        base.resize((64, 64), Image.LANCZOS).save(icon_64_preview_out)
+        framed64.save(icon_64_preview_out)
 
     strip = Image.new("RGBA", (64 + 32 + 16 + 8, 64), (0, 0, 0, 0))
     x_cur = 0
     for sz in (64, 32, 16, 8):
-        strip.paste(base.resize((sz, sz), Image.LANCZOS), (x_cur, 0))
+        img_sz = framed64 if sz == 64 else framed64.resize((sz, sz), Image.LANCZOS)
+        strip.paste(img_sz, (x_cur, 0))
         x_cur += sz
     strip.save(icon_out)
 
@@ -1372,6 +1664,16 @@ def render_previews():
 def main():
     argv = sys.argv
     extra_args = argv[argv.index("--") + 1:] if "--" in argv else []
+    if "--icon-only" in extra_args:
+        os.makedirs(PREVIEW_DIR, exist_ok=True)
+        render_inventory_icon(
+            os.path.join(PREVIEW_DIR, "stage23_icon_mipstrip.png"),
+            icon_64_preview_out=os.path.join(PREVIEW_DIR, "stage23_icon_64.png"),
+            samples=48,
+            fast_ao=False,
+        )
+        print("ICON_PREVIEW_COMPLETE")
+        return
     if "--preview" in extra_args:
         render_previews()
         return

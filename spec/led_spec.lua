@@ -117,7 +117,7 @@ describe("scripts.led", function()
     -- Rotate entity (reproduces on_player_rotated_entity in-place update)
     entity.direction = _G.defines.direction.east
     led.sync(entry, true)
-    assert.are.same({ 0.0, -0.324 }, entry.screen_render_id.target.offset)
+    assert.are.same({ -0.04, -0.3563 }, entry.screen_render_id.target.offset)
 
     -- Advance to step 9 (Blue bank)
     entry.current_step = 9
