@@ -48,6 +48,15 @@ local BANK_COLORS = {
 local DISABLED_SCREEN_TINT = { r = 0.45, g = 0.65, b = 0.72, a = 0.85 }
 local ACTIVE_SCREEN_TINT = { r = 1.0, g = 1.0, b = 1.0, a = 1.0 }
 
+-- Precomputed sprite names (0 = dim staircase, 1..32 = 01..32) to avoid per-transition string allocations.
+local SCREEN_SPRITES = {}
+for s = 0, 32 do
+  SCREEN_SPRITES[s] = "step-sequencer-screen-" .. tostring(s)
+end
+
+-- Reusable target table for LuaRenderObject.target updates (Factorio copies values on write).
+local TARGET_BUF = { entity = nil, offset = nil }
+
 --- Computes LED slot index (1..8) and bank color for an active step (1..32).
 ---@param step integer
 ---@return integer slot_index
@@ -77,6 +86,8 @@ function M.destroy(entry)
   entry.last_visual_step = nil
   entry.last_visual_powered = nil
   entry.last_visual_dir = nil
+  entry.last_visual_screen_active = nil
+  entry.last_visual_led_bank = nil
 end
 
 --- Updates the 4+4 side LED and pixel display overlay only when step, power, or direction changes.
@@ -107,11 +118,12 @@ function M.sync(entry, force, is_powered)
   end
   local step = entry.current_step or 0
   local dir = entity.direction
+  local prev_dir = entry.last_visual_dir
 
   if not force
     and entry.last_visual_step == step
     and entry.last_visual_powered == is_powered
-    and entry.last_visual_dir == dir
+    and prev_dir == dir
   then
     return
   end
@@ -126,46 +138,59 @@ function M.sync(entry, force, is_powered)
     destroy_obj(entry.screen_render_id)
     entry.led_render_id = nil
     entry.screen_render_id = nil
+    entry.last_visual_screen_active = nil
+    entry.last_visual_led_bank = nil
     return
   end
 
-  local surface = entity.surface
-  local screen_offset = SCREEN_OFFSETS[dir] or SCREEN_OFFSETS[DIR_NORTH]
+  local dir_changed = force or (prev_dir ~= dir)
+  local screen_active = step >= 1 and step <= 32
+  local screen_sprite = screen_active and SCREEN_SPRITES[step] or SCREEN_SPRITES[0]
+  local screen_tint = screen_active and ACTIVE_SCREEN_TINT or DISABLED_SCREEN_TINT
 
-  -- Screen sprite: frame 0 (dim staircase) when disabled, 1..32 (lit 2-digit readout) when active
-  local screen_sprite = (step >= 1 and step <= 32)
-    and ("step-sequencer-screen-" .. tostring(step))
-    or "step-sequencer-screen-0"
-  local screen_tint = (step >= 1) and ACTIVE_SCREEN_TINT or DISABLED_SCREEN_TINT
-
-  if entry.screen_render_id and entry.screen_render_id.valid then
-    entry.screen_render_id.sprite = screen_sprite
-    entry.screen_render_id.color = screen_tint
-    entry.screen_render_id.target = { entity = entity, offset = screen_offset }
+  local scr = entry.screen_render_id
+  if scr and scr.valid then
+    scr.sprite = screen_sprite
+    if force or entry.last_visual_screen_active ~= screen_active then
+      scr.color = screen_tint
+    end
+    if dir_changed then
+      TARGET_BUF.entity = entity
+      TARGET_BUF.offset = SCREEN_OFFSETS[dir] or SCREEN_OFFSETS[DIR_NORTH]
+      scr.target = TARGET_BUF
+    end
   else
     entry.screen_render_id = rendering.draw_sprite({
       sprite = screen_sprite,
-      surface = surface,
-      target = { entity = entity, offset = screen_offset },
+      surface = entity.surface,
+      target = { entity = entity, offset = SCREEN_OFFSETS[dir] or SCREEN_OFFSETS[DIR_NORTH] },
       tint = screen_tint,
       x_scale = 0.5,
       y_scale = 0.5,
       render_layer = "higher-object-above",
     })
   end
+  entry.last_visual_screen_active = screen_active
 
   -- 4+4 Side LED: dark when disabled (step == 0), lit with bank color when active (1..32)
-  if step >= 1 and step <= 32 then
-    local slot, color = M.step_to_led(step)
+  if screen_active then
+    local slot = ((step - 1) % 8) + 1
+    local bank = math.floor((step - 1) / 8) + 1
+    local color = BANK_COLORS[bank] or BANK_COLORS[4]
     local led_table = LED_OFFSETS[dir] or LED_OFFSETS[DIR_NORTH]
     local led_offset = led_table[slot]
-    if entry.led_render_id and entry.led_render_id.valid then
-      entry.led_render_id.color = color
-      entry.led_render_id.target = { entity = entity, offset = led_offset }
+    local led_obj = entry.led_render_id
+    if led_obj and led_obj.valid then
+      if force or entry.last_visual_led_bank ~= bank then
+        led_obj.color = color
+      end
+      TARGET_BUF.entity = entity
+      TARGET_BUF.offset = led_offset
+      led_obj.target = TARGET_BUF
     else
       entry.led_render_id = rendering.draw_sprite({
         sprite = "step-sequencer-led",
-        surface = surface,
+        surface = entity.surface,
         target = { entity = entity, offset = led_offset },
         tint = color,
         x_scale = 0.55,
@@ -173,9 +198,11 @@ function M.sync(entry, force, is_powered)
         render_layer = "higher-object-above",
       })
     end
+    entry.last_visual_led_bank = bank
   else
     destroy_obj(entry.led_render_id)
     entry.led_render_id = nil
+    entry.last_visual_led_bank = nil
   end
 end
 

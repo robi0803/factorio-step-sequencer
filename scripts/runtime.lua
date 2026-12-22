@@ -7,12 +7,24 @@ local M = {}
 
 local ENTITY_NAME = "step-sequencer"
 local INTERVAL_LIST = buckets_lib.INTERVAL_LIST
+local INTERVAL_COUNT = #INTERVAL_LIST
+local eval_tick = evaluator.evaluate_tick
+local get_active_list = buckets_lib.get_active_list
+local led_sync = led.sync
 
 local WIRE_IN_RED = defines.wire_connector_id.combinator_input_red
 local WIRE_IN_GREEN = defines.wire_connector_id.combinator_input_green
 local STATUS_NO_POWER = defines.entity_status.no_power
 local STATUS_LOW_POWER = defines.entity_status.low_power
 local STATUS_FROZEN = defines.entity_status.frozen
+
+-- Reusable arithmetic-combinator parameter buffer (all 4 fields rewritten on every sync_output call).
+local PARAMS_BUF = {
+  first_constant = 0,
+  second_constant = 0,
+  operation = "+",
+  output_signal = nil,
+}
 
 -- Optional hooks registered by GUI module (Milestone 4).
 M.on_entity_unregistered = nil
@@ -123,23 +135,18 @@ function M.sync_output(entry, force)
   end
 
   local out_sig = entry.config.output_signal
+  PARAMS_BUF.first_constant = 0
+  PARAMS_BUF.operation = "+"
   if entry.current_step > 0 and out_sig ~= nil then
-    control.parameters = {
-      first_constant = 0,
-      second_constant = entry.current_step,
-      operation = "+",
-      output_signal = out_sig,
-    }
+    PARAMS_BUF.second_constant = entry.current_step
+    PARAMS_BUF.output_signal = out_sig
   else
-    control.parameters = {
-      first_constant = 0,
-      second_constant = 0,
-      operation = "+",
-      output_signal = nil,
-    }
+    PARAMS_BUF.second_constant = 0
+    PARAMS_BUF.output_signal = nil
   end
+  control.parameters = PARAMS_BUF
   entry.last_emitted_step = entry.current_step
-  led.sync(entry, force, M.is_entity_powered(entity))
+  led_sync(entry, force, M.is_entity_powered(entity))
 end
 
 --- Returns the runtime entry for a unit_number, if registered.
@@ -290,22 +297,32 @@ function M.on_tick(event)
   end
 
   local tick = event.tick
-  for i = 1, #INTERVAL_LIST do
+  for i = 1, INTERVAL_COUNT do
     local interval = INTERVAL_LIST[i]
-    local list = buckets_lib.get_active_list(buckets, interval, tick)
+    local list = get_active_list(buckets, interval, tick)
     for j = #list, 1, -1 do
       local unit_number = list[j]
       local entry = sequencers[unit_number]
-      if not entry or not entry.entity or not entry.entity.valid then
+      local entity = entry and entry.entity
+      if not entity or not entity.valid then
         M.unregister_unit_number(unit_number)
       else
-        active_entity = entry.entity
-        local is_powered = M.is_entity_powered(active_entity)
-        local changed = evaluator.evaluate_tick(entry, is_powered, read_signal)
-        if changed then
-          M.sync_output(entry, false)
-        elseif entry.last_visual_powered ~= is_powered then
-          led.sync(entry, false, is_powered)
+        local status = entity.status
+        local is_powered = status ~= STATUS_NO_POWER
+          and status ~= STATUS_FROZEN
+          and (status ~= STATUS_LOW_POWER or entity.is_connected_to_electric_network())
+        if entry.current_step == 0 and not entry.config.reset_condition then
+          if entry.last_visual_powered ~= is_powered then
+            led_sync(entry, false, is_powered)
+          end
+        else
+          active_entity = entity
+          local changed = eval_tick(entry, is_powered, read_signal)
+          if changed then
+            M.sync_output(entry, false)
+          elseif entry.last_visual_powered ~= is_powered then
+            led_sync(entry, false, is_powered)
+          end
         end
       end
     end

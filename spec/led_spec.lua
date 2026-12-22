@@ -35,7 +35,11 @@ describe("scripts.led", function()
         if not VALID_RENDER_KEYS[k] then
           error("LuaRenderObject doesn't contain key " .. tostring(k) .. ".")
         end
-        raw_state[k] = v
+        if k == "target" and type(v) == "table" then
+          raw_state[k] = { entity = v.entity, offset = v.offset }
+        else
+          raw_state[k] = v
+        end
         raw_state.writes = raw_state.writes + 1
       end,
     })
