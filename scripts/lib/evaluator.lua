@@ -14,9 +14,15 @@ local COMPARATORS = {
 ---@param read_signal fun(signal: table, wire: string): integer
 ---@return boolean
 function M.evaluate_condition(cond, read_signal)
+  if not (cond and cond.left_signal) then
+    return false
+  end
   local left = read_signal(cond.left_signal, cond.left_wire)
   local right
   if cond.right_type == "signal" then
+    if not cond.right_signal then
+      return false
+    end
     right = read_signal(cond.right_signal, cond.right_wire)
   else
     right = cond.right_constant

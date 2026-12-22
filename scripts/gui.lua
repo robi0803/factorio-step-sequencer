@@ -29,7 +29,11 @@ local COMPARATOR_TO_INDEX = {
   ["<="] = 6,
 }
 
-local TRIGGER_MODE_ITEMS = { "Hold", "Circuit", "Time" }
+local TRIGGER_MODE_ITEMS = {
+  { "step-sequencer.gui-mode-hold" },
+  { "step-sequencer.gui-mode-circuit" },
+  { "step-sequencer.gui-mode-time" },
+}
 
 local function interval_to_index(interval)
   for i = 1, #SCAN_INTERVAL_VALUES do
@@ -62,6 +66,17 @@ end
 local function default_circuit_condition()
   return {
     left_signal = { type = "virtual", name = "signal-A" },
+    left_wire = "both",
+    comparator = ">",
+    right_type = "constant",
+    right_constant = 0,
+  }
+end
+
+-- Newly added Global Reset condition starts with no left_signal so it stays safely inactive until configured.
+local function empty_circuit_condition()
+  return {
+    left_signal = nil,
     left_wire = "both",
     comparator = ">",
     right_type = "constant",
@@ -315,9 +330,14 @@ local function build_network_tooltip(net, wire_label, color_name)
 end
 
 --- Updates one side (Input or Output) of the vanilla-style subheader circuit-connection strip.
-local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id, last_key)
+--- Only rebuilds child widgets when connected network IDs change; updates tooltips in place otherwise.
+local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id, conn_state)
   local red_net = entity.get_circuit_network(red_wire_id)
   local green_net = entity.get_circuit_network(green_wire_id)
+
+  local red_id = red_net and red_net.network_id or 0
+  local green_id = green_net and green_net.network_id or 0
+  local net_key = tostring(red_id) .. "|" .. tostring(green_id)
 
   local red_tip, red_sig = nil, "none"
   local green_tip, green_sig = nil, "none"
@@ -328,26 +348,47 @@ local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id,
     green_tip, green_sig = build_network_tooltip(green_net, "Green circuit network", "green")
   end
 
-  local key = red_sig .. "|" .. green_sig
-  if key == last_key then
-    return last_key
+  local sig_key = red_sig .. "|" .. green_sig
+  if conn_state and conn_state.net_key == net_key then
+    if conn_state.sig_key == sig_key then
+      return conn_state
+    end
+    conn_state.sig_key = sig_key
+    if red_net then
+      if conn_state.red_lbl and conn_state.red_lbl.valid then
+        conn_state.red_lbl.tooltip = red_tip
+      end
+      if conn_state.red_info and conn_state.red_info.valid then
+        conn_state.red_info.tooltip = red_tip
+      end
+    end
+    if green_net then
+      if conn_state.green_lbl and conn_state.green_lbl.valid then
+        conn_state.green_lbl.tooltip = green_tip
+      end
+      if conn_state.green_info and conn_state.green_info.valid then
+        conn_state.green_info.tooltip = green_tip
+      end
+    end
+    return conn_state
   end
 
   flow.clear()
+  local next_state = { net_key = net_key, sig_key = sig_key }
   if not red_net and not green_net then
     flow.add({ type = "label", caption = { "gui-control-behavior.not-connected" } })
-    return key
+    return next_state
   end
 
   flow.add({ type = "label", caption = { "gui-control-behavior.connected-to-network" } })
 
   if red_net then
-    flow.add({
+    next_state.red_lbl = flow.add({
       type = "label",
-      caption = { "gui-control-behavior.red-network-id", red_net.network_id },
+      caption = { "gui-control-behavior.red-network-id", red_id },
       tooltip = red_tip,
     })
-    flow.add({
+    next_state.red_info = flow.add({
       type = "sprite",
       sprite = "info_no_border",
       resize_to_sprite = true,
@@ -356,12 +397,12 @@ local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id,
   end
 
   if green_net then
-    flow.add({
+    next_state.green_lbl = flow.add({
       type = "label",
-      caption = { "gui-control-behavior.green-network-id", green_net.network_id },
+      caption = { "gui-control-behavior.green-network-id", green_id },
       tooltip = green_tip,
     })
-    flow.add({
+    next_state.green_info = flow.add({
       type = "sprite",
       sprite = "info_no_border",
       resize_to_sprite = true,
@@ -369,7 +410,7 @@ local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id,
     })
   end
 
-  return key
+  return next_state
 end
 
 --- Updates live telemetry captions, status LEDs, active-row indicators, and circuit subheader.
@@ -389,21 +430,21 @@ function M.refresh_live(gui_state, entry)
   local steps = cfg.steps
 
   if gui_state.in_conn_flow and gui_state.in_conn_flow.valid then
-    gui_state.last_in_conn_key = refresh_connection_side(
+    gui_state.in_conn_state = refresh_connection_side(
       gui_state.in_conn_flow,
       entry.entity,
       WIRE_IN_RED,
       WIRE_IN_GREEN,
-      gui_state.last_in_conn_key
+      gui_state.in_conn_state
     )
   end
   if gui_state.out_conn_flow and gui_state.out_conn_flow.valid then
-    gui_state.last_out_conn_key = refresh_connection_side(
+    gui_state.out_conn_state = refresh_connection_side(
       gui_state.out_conn_flow,
       entry.entity,
       WIRE_OUT_RED,
       WIRE_OUT_GREEN,
-      gui_state.last_out_conn_key
+      gui_state.out_conn_state
     )
   end
 
@@ -418,29 +459,29 @@ function M.refresh_live(gui_state, entry)
     gui_state.status_label.caption = { "step-sequencer.gui-status-working" }
   end
 
-  local active_text
+  local active_caption
   local duration_ticks = nil
   if cur > 0 and steps[cur] then
     local lbl = steps[cur].label
     if lbl and lbl ~= "" then
-      active_text = string.format("Step %d (%s)", cur, lbl)
+      active_caption = { "step-sequencer.gui-active-step-labeled", cur, lbl }
     else
-      active_text = string.format("Step %d", cur)
+      active_caption = { "step-sequencer.gui-active-step", cur }
     end
     local trig = steps[cur].trigger
     if trig and trig.mode == "time" then
       duration_ticks = trig.duration_ticks
     end
   else
-    active_text = "Disabled"
+    active_caption = { "step-sequencer.gui-active-disabled" }
   end
 
   local elapsed_str = time_format.format_elapsed(entry.elapsed_ticks, duration_ticks)
   if gui_state.active_label and gui_state.active_label.valid then
-    gui_state.active_label.caption = "Active: " .. active_text
+    gui_state.active_label.caption = active_caption
   end
   if gui_state.elapsed_label and gui_state.elapsed_label.valid then
-    gui_state.elapsed_label.caption = "Elapsed: " .. elapsed_str
+    gui_state.elapsed_label.caption = { "step-sequencer.gui-elapsed", elapsed_str }
   end
 
   -- Refresh live bottom-right signal value overlays on condition slots & output slot
@@ -460,9 +501,9 @@ function M.refresh_live(gui_state, entry)
         end
         local val = 0
         if cond then
-          if b.side == "left" then
+          if b.side == "left" and cond.left_signal then
             val = read_input_signal(entry.entity, cond.left_signal, cond.left_wire)
-          elseif b.side == "right" and cond.right_type == "signal" then
+          elseif b.side == "right" and cond.right_type == "signal" and cond.right_signal then
             val = read_input_signal(entry.entity, cond.right_signal, cond.right_wire or "both")
           end
         end
@@ -543,6 +584,61 @@ function M.refresh_live(gui_state, entry)
   end
 end
 
+--- Commits a pending time-value draft only if it parses to a positive number (> 0).
+---@param entry table
+---@param gui_state table
+---@param step_idx integer
+---@param raw_text string|nil
+---@param unit_idx_override integer|nil
+---@return boolean committed
+local function commit_time_draft(entry, gui_state, step_idx, raw_text, unit_idx_override)
+  local step = entry and entry.config and entry.config.steps[step_idx]
+  if not (step and step.trigger and step.trigger.mode == "time") then
+    return false
+  end
+  local tf = gui_state and gui_state.row_time_tfs and gui_state.row_time_tfs[step_idx]
+  local unit_dd = gui_state and gui_state.row_time_units and gui_state.row_time_units[step_idx]
+  local text = raw_text
+  if text == nil then
+    if gui_state and gui_state.pending_time_drafts and gui_state.pending_time_drafts[step_idx] ~= nil then
+      text = gui_state.pending_time_drafts[step_idx]
+    elseif tf and tf.valid then
+      text = tf.text
+    end
+  end
+  local unit_idx = unit_idx_override or ((unit_dd and unit_dd.valid) and unit_dd.selected_index or 2)
+  local n = tonumber(text)
+  if not n or n ~= n or n <= 0 then
+    if tf and tf.valid then
+      local cur_val = time_format.ticks_to_value_unit(step.trigger.duration_ticks)
+      tf.text = tostring(cur_val)
+    end
+    if gui_state and gui_state.pending_time_drafts then
+      gui_state.pending_time_drafts[step_idx] = nil
+    end
+    return false
+  end
+  step.trigger.duration_ticks = time_format.value_unit_to_ticks(n, unit_idx)
+  if gui_state and gui_state.pending_time_drafts then
+    gui_state.pending_time_drafts[step_idx] = nil
+  end
+  return true
+end
+
+--- Flushes any valid pending time-field drafts for a player before closing or rebuilding.
+local function flush_pending_time_drafts(gui_state)
+  if not (gui_state and gui_state.pending_time_drafts) then
+    return
+  end
+  local entry = runtime.get_entry(gui_state.unit_number)
+  if not entry then
+    return
+  end
+  for step_idx, text in pairs(gui_state.pending_time_drafts) do
+    commit_time_draft(entry, gui_state, step_idx, text, nil)
+  end
+end
+
 --- Closes the Step Sequencer window (and any right-operand picker) for a player.
 ---@param player_index integer
 function M.close_for_player(player_index)
@@ -552,6 +648,9 @@ function M.close_for_player(player_index)
     return
   end
   local state = storage.open_guis[player_index]
+  if state then
+    flush_pending_time_drafts(state)
+  end
   storage.open_guis[player_index] = nil
   if state and state.frame and state.frame.valid then
     state.frame.destroy()
@@ -747,7 +846,8 @@ end
 --- Builds (or rebuilds) the full Wube-native Step Sequencer GUI for a player.
 ---@param player LuaPlayer
 ---@param entry table
-function M.open_for_player(player, entry)
+---@param scroll_step_idx integer|nil
+function M.open_for_player(player, entry, scroll_step_idx)
   if not (player and player.valid and entry and entry.entity and entry.entity.valid) then
     return
   end
@@ -988,6 +1088,8 @@ function M.open_for_player(player, entry)
   local row_indices = {}
   local row_labels = {}
   local row_hold_labels = {}
+  local row_time_tfs = {}
+  local row_time_units = {}
 
   for i = 1, step_count do
     local step = steps[i]
@@ -1081,6 +1183,7 @@ function M.open_for_player(player, entry)
         tags = { ss_action = "time_value", ss_step = i },
       })
       time_tf.style.width = 64
+      row_time_tfs[i] = time_tf
 
       local unit_dd = trig_flow.add({
         type = "drop-down",
@@ -1089,6 +1192,7 @@ function M.open_for_player(player, entry)
         tags = { ss_action = "time_unit", ss_step = i },
       })
       unit_dd.style.width = 52
+      row_time_units[i] = unit_dd
     else
       row_hold_labels[i] = trig_flow.add({
         type = "label",
@@ -1174,29 +1278,66 @@ function M.open_for_player(player, entry)
     frame = frame,
     in_conn_flow = in_conn_flow,
     out_conn_flow = out_conn_flow,
-    last_in_conn_key = nil,
-    last_out_conn_key = nil,
+    in_conn_state = nil,
+    out_conn_state = nil,
     status_led = status_led,
     status_label = status_label,
     active_label = active_label,
     elapsed_label = elapsed_label,
     signal_badges = signal_badges,
     output_overlay = output_overlay,
+    steps_scroll = scroll,
     row_frames = row_frames,
     row_leds = row_leds,
     row_indices = row_indices,
     row_labels = row_labels,
     row_hold_labels = row_hold_labels,
+    row_time_tfs = row_time_tfs,
+    row_time_units = row_time_units,
+    pending_time_drafts = {},
   }
   storage.open_guis[player.index] = gui_state
   M.refresh_live(gui_state, entry)
 
+  if scroll_step_idx and scroll.valid and scroll.scroll_to_element then
+    local target_row = row_frames[scroll_step_idx] or row_frames[#row_frames]
+    if target_row and target_row.valid then
+      scroll.scroll_to_element(target_row, "top-third")
+    end
+  end
+
   player.opened = frame
+end
+
+--- Rebuilds open GUIs for other players viewing unit_number (multiplayer sync on non-structural edits).
+---@param unit_number integer
+---@param exclude_player_index integer|nil
+local function sync_other_viewers(unit_number, exclude_player_index)
+  if not storage.open_guis then
+    return
+  end
+  local entry = runtime.get_entry(unit_number)
+  if not entry then
+    return
+  end
+  local viewers = {}
+  for player_index, state in pairs(storage.open_guis) do
+    if state.unit_number == unit_number and player_index ~= exclude_player_index then
+      viewers[#viewers + 1] = player_index
+    end
+  end
+  for i = 1, #viewers do
+    local player = game.get_player(viewers[i])
+    if player and player.valid then
+      M.open_for_player(player, entry)
+    end
+  end
 end
 
 --- Rebuilds all open GUIs currently viewing unit_number.
 ---@param unit_number integer
-function M.rebuild_for_entity(unit_number)
+---@param scroll_step_idx integer|nil
+function M.rebuild_for_entity(unit_number, scroll_step_idx)
   if not storage.open_guis then
     return
   end
@@ -1214,7 +1355,7 @@ function M.rebuild_for_entity(unit_number)
   for i = 1, #viewers do
     local player = game.get_player(viewers[i])
     if player and player.valid then
-      M.open_for_player(player, entry)
+      M.open_for_player(player, entry, scroll_step_idx)
     end
   end
 end
@@ -1343,11 +1484,27 @@ end
 
 function M.on_gui_opened(event)
   local entity = event.entity
-  if not (entity and entity.valid and entity.name == ENTITY_NAME) then
+  if not (entity and entity.valid) then
     return
   end
   local player = game.get_player(event.player_index)
   if not (player and player.valid) then
+    return
+  end
+  -- Prevent opening raw vanilla arithmetic-combinator GUI on unbuilt step-sequencer ghosts.
+  if entity.type == "entity-ghost" and entity.ghost_name == ENTITY_NAME then
+    player.opened = nil
+    if player.create_local_flying_text then
+      player.create_local_flying_text({
+        text = { "step-sequencer.gui-ghost-notice" },
+        position = entity.position,
+      })
+    elseif player.print then
+      player.print({ "step-sequencer.gui-ghost-notice" })
+    end
+    return
+  end
+  if entity.name ~= ENTITY_NAME then
     return
   end
   local entry = runtime.get_entry(entity.unit_number) or runtime.register_entity(entity, nil, nil)
@@ -1376,6 +1533,12 @@ function M.on_gui_confirmed(event)
     apply_picker_constant(event.player_index, tags)
   elseif tags.ss_action == "label_editor_confirm" then
     apply_label_editor(event.player_index, tags)
+  elseif tags.ss_action == "time_value" then
+    local entry, gui_state = get_bound_entry(event.player_index)
+    if entry and commit_time_draft(entry, gui_state, tags.ss_step, elem.text, nil) then
+      M.refresh_live(gui_state, entry)
+      sync_other_viewers(entry.entity.unit_number, event.player_index)
+    end
   end
 end
 
@@ -1434,7 +1597,7 @@ function M.on_gui_click(event)
     runtime.sync_output(entry, true)
     M.refresh_live(gui_state, entry)
   elseif action == "set_reset" then
-    entry.config.reset_condition = default_circuit_condition()
+    entry.config.reset_condition = empty_circuit_condition()
     M.rebuild_for_entity(unit_number)
   elseif action == "clear_reset" then
     entry.config.reset_condition = nil
@@ -1448,21 +1611,21 @@ function M.on_gui_click(event)
         entry.elapsed_ticks = 0
         runtime.sync_output(entry, true)
       end
-      M.rebuild_for_entity(unit_number)
+      M.rebuild_for_entity(unit_number, #steps)
     end
   elseif action == "move_up" then
     local idx = tags.ss_step
     if idx and idx > 1 then
       entry.current_step = config_lib.move_step(entry.config, entry.current_step, idx, idx - 1)
       runtime.sync_output(entry, false)
-      M.rebuild_for_entity(unit_number)
+      M.rebuild_for_entity(unit_number, idx - 1)
     end
   elseif action == "move_down" then
     local idx = tags.ss_step
     if idx and idx < #entry.config.steps then
       entry.current_step = config_lib.move_step(entry.config, entry.current_step, idx, idx + 1)
       runtime.sync_output(entry, false)
-      M.rebuild_for_entity(unit_number)
+      M.rebuild_for_entity(unit_number, idx + 1)
     end
   elseif action == "delete_step" then
     local idx = tags.ss_step
@@ -1470,7 +1633,7 @@ function M.on_gui_click(event)
       entry.current_step, entry.elapsed_ticks =
         config_lib.delete_step(entry.config, entry.current_step, entry.elapsed_ticks, idx)
       runtime.sync_output(entry, true)
-      M.rebuild_for_entity(unit_number)
+      M.rebuild_for_entity(unit_number, math.min(idx, #entry.config.steps))
     end
   end
 end
@@ -1500,6 +1663,7 @@ function M.on_gui_elem_changed(event)
     entry.config.output_signal = val
     runtime.sync_output(entry, true)
     M.refresh_live(gui_state, entry)
+    sync_other_viewers(entry.entity.unit_number, event.player_index)
   elseif action == "left_signal" then
     local cond = get_target_condition(entry, tags)
     if cond then
@@ -1507,6 +1671,7 @@ function M.on_gui_elem_changed(event)
       if val and runtime.is_valid_signal(val) then
         cond.left_signal = val
         M.refresh_live(gui_state, entry)
+        sync_other_viewers(entry.entity.unit_number, event.player_index)
       else
         elem.elem_value = cond.left_signal
       end
@@ -1523,7 +1688,7 @@ function M.on_gui_elem_changed(event)
       cond.right_wire = cond.right_wire or "both"
       cond.right_constant = nil
       close_picker_for_player(event.player_index)
-      M.rebuild_for_entity(entry.entity.unit_number)
+      M.rebuild_for_entity(entry.entity.unit_number, tags.ss_step)
     end
   end
 end
@@ -1543,6 +1708,7 @@ function M.on_gui_switch_state_changed(event)
   end
   -- Auto-loop switch: left = Off ("halt"), right = On ("loop")
   entry.config.end_behavior = (elem.switch_state == "left") and "halt" or "loop"
+  sync_other_viewers(entry.entity.unit_number, event.player_index)
 end
 
 function M.on_gui_selection_state_changed(event)
@@ -1556,7 +1722,7 @@ function M.on_gui_selection_state_changed(event)
     return
   end
 
-  local entry = get_bound_entry(event.player_index)
+  local entry, gui_state = get_bound_entry(event.player_index)
   if not entry then
     return
   end
@@ -1565,10 +1731,12 @@ function M.on_gui_selection_state_changed(event)
   if action == "scan_interval" then
     local new_interval = SCAN_INTERVAL_VALUES[elem.selected_index] or 1
     runtime.update_scan_interval(entry, new_interval)
+    sync_other_viewers(unit_number, event.player_index)
   elseif action == "comparator" then
     local cond = get_target_condition(entry, tags)
     if cond then
       cond.comparator = COMPARATOR_VALUES[elem.selected_index] or "="
+      sync_other_viewers(unit_number, event.player_index)
     end
   elseif action == "trigger_mode" then
     local step = entry.config.steps[tags.ss_step]
@@ -1587,14 +1755,15 @@ function M.on_gui_selection_state_changed(event)
           duration_ticks = 300,
         }
       end
-      M.rebuild_for_entity(unit_number)
+      if tags.ss_step == entry.current_step then
+        entry.elapsed_ticks = 0
+      end
+      M.rebuild_for_entity(unit_number, tags.ss_step)
     end
   elseif action == "time_unit" then
-    local step = entry.config.steps[tags.ss_step]
-    if step and step.trigger and step.trigger.mode == "time" then
-      local val_tf = elem.parent and elem.parent.children[1]
-      local raw_val = (val_tf and val_tf.valid) and val_tf.text or "1"
-      step.trigger.duration_ticks = time_format.value_unit_to_ticks(raw_val, elem.selected_index)
+    if commit_time_draft(entry, gui_state, tags.ss_step, nil, elem.selected_index) then
+      M.refresh_live(gui_state, entry)
+      sync_other_viewers(unit_number, event.player_index)
     end
   end
 end
@@ -1624,9 +1793,10 @@ function M.on_gui_checked_state_changed(event)
     local green = (action == "left_green") and elem.state or wire_has_green(cond.left_wire)
     cond.left_wire = wires_to_mode(red, green)
     if not red and not green then
-      M.rebuild_for_entity(entry.entity.unit_number)
+      M.rebuild_for_entity(entry.entity.unit_number, tags.ss_step)
     else
       M.refresh_live(gui_state, entry)
+      sync_other_viewers(entry.entity.unit_number, event.player_index)
     end
   elseif action == "right_red" or action == "right_green" then
     local cur_wire = cond.right_wire or "both"
@@ -1634,9 +1804,10 @@ function M.on_gui_checked_state_changed(event)
     local green = (action == "right_green") and elem.state or wire_has_green(cur_wire)
     cond.right_wire = wires_to_mode(red, green)
     if not red and not green then
-      M.rebuild_for_entity(entry.entity.unit_number)
+      M.rebuild_for_entity(entry.entity.unit_number, tags.ss_step)
     else
       M.refresh_live(gui_state, entry)
+      sync_other_viewers(entry.entity.unit_number, event.player_index)
     end
   end
 end
@@ -1652,7 +1823,7 @@ function M.on_gui_text_changed(event)
     return
   end
 
-  local entry = get_bound_entry(event.player_index)
+  local entry, gui_state = get_bound_entry(event.player_index)
   if not entry then
     return
   end
@@ -1660,9 +1831,8 @@ function M.on_gui_text_changed(event)
   if action == "time_value" then
     local step = entry.config.steps[tags.ss_step]
     if step and step.trigger and step.trigger.mode == "time" then
-      local unit_dd = elem.parent and elem.parent.children[2]
-      local unit_idx = (unit_dd and unit_dd.valid) and unit_dd.selected_index or 2
-      step.trigger.duration_ticks = time_format.value_unit_to_ticks(elem.text, unit_idx)
+      gui_state.pending_time_drafts = gui_state.pending_time_drafts or {}
+      gui_state.pending_time_drafts[tags.ss_step] = elem.text
     end
   end
 end
