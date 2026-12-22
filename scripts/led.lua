@@ -54,8 +54,26 @@ for s = 0, 32 do
   SCREEN_SPRITES[s] = "step-sequencer-screen-" .. tostring(s)
 end
 
--- Reusable target table for LuaRenderObject.target updates (Factorio copies values on write).
+-- Reusable target & draw buffers for rendering calls (Factorio copies values on write).
 local TARGET_BUF = { entity = nil, offset = nil }
+local SCREEN_DRAW_BUF = {
+  sprite = nil,
+  surface = nil,
+  target = TARGET_BUF,
+  tint = nil,
+  x_scale = 0.5,
+  y_scale = 0.5,
+  render_layer = "higher-object-above",
+}
+local LED_DRAW_BUF = {
+  sprite = "step-sequencer-led",
+  surface = nil,
+  target = TARGET_BUF,
+  tint = nil,
+  x_scale = 0.55,
+  y_scale = 0.55,
+  render_layer = "higher-object-above",
+}
 
 --- Computes LED slot index (1..8) and bank color for an active step (1..32).
 ---@param step integer
@@ -73,21 +91,25 @@ local function destroy_obj(obj)
   end
 end
 
+local function clear_render_objects(entry)
+  destroy_obj(entry.led_render_id)
+  destroy_obj(entry.screen_render_id)
+  entry.led_render_id = nil
+  entry.screen_render_id = nil
+  entry.last_visual_screen_active = nil
+  entry.last_visual_led_bank = nil
+end
+
 --- Destroys all in-world LED and pixel-screen render objects for an entry.
 ---@param entry table
 function M.destroy(entry)
   if not entry then
     return
   end
-  destroy_obj(entry.led_render_id)
-  destroy_obj(entry.screen_render_id)
-  entry.led_render_id = nil
-  entry.screen_render_id = nil
+  clear_render_objects(entry)
   entry.last_visual_step = nil
   entry.last_visual_powered = nil
   entry.last_visual_dir = nil
-  entry.last_visual_screen_active = nil
-  entry.last_visual_led_bank = nil
 end
 
 --- Updates the 4+4 side LED and pixel display overlay only when step, power, or direction changes.
@@ -132,14 +154,9 @@ function M.sync(entry, force, is_powered)
   entry.last_visual_powered = is_powered
   entry.last_visual_dir = dir
 
-  -- Unpowered: both LEDs and pixel screen go dark
+  -- Unpowered: both LEDs and pixel screen go dark (keep last_visual_powered cached)
   if not is_powered then
-    destroy_obj(entry.led_render_id)
-    destroy_obj(entry.screen_render_id)
-    entry.led_render_id = nil
-    entry.screen_render_id = nil
-    entry.last_visual_screen_active = nil
-    entry.last_visual_led_bank = nil
+    clear_render_objects(entry)
     return
   end
 
@@ -160,15 +177,12 @@ function M.sync(entry, force, is_powered)
       scr.target = TARGET_BUF
     end
   else
-    entry.screen_render_id = rendering.draw_sprite({
-      sprite = screen_sprite,
-      surface = entity.surface,
-      target = { entity = entity, offset = SCREEN_OFFSETS[dir] or SCREEN_OFFSETS[DIR_NORTH] },
-      tint = screen_tint,
-      x_scale = 0.5,
-      y_scale = 0.5,
-      render_layer = "higher-object-above",
-    })
+    TARGET_BUF.entity = entity
+    TARGET_BUF.offset = SCREEN_OFFSETS[dir] or SCREEN_OFFSETS[DIR_NORTH]
+    SCREEN_DRAW_BUF.sprite = screen_sprite
+    SCREEN_DRAW_BUF.surface = entity.surface
+    SCREEN_DRAW_BUF.tint = screen_tint
+    entry.screen_render_id = rendering.draw_sprite(SCREEN_DRAW_BUF)
   end
   entry.last_visual_screen_active = screen_active
 
@@ -188,15 +202,11 @@ function M.sync(entry, force, is_powered)
       TARGET_BUF.offset = led_offset
       led_obj.target = TARGET_BUF
     else
-      entry.led_render_id = rendering.draw_sprite({
-        sprite = "step-sequencer-led",
-        surface = entity.surface,
-        target = { entity = entity, offset = led_offset },
-        tint = color,
-        x_scale = 0.55,
-        y_scale = 0.55,
-        render_layer = "higher-object-above",
-      })
+      TARGET_BUF.entity = entity
+      TARGET_BUF.offset = led_offset
+      LED_DRAW_BUF.surface = entity.surface
+      LED_DRAW_BUF.tint = color
+      entry.led_render_id = rendering.draw_sprite(LED_DRAW_BUF)
     end
     entry.last_visual_led_bank = bank
   else

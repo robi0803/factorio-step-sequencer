@@ -12,11 +12,14 @@ describe("scripts.led", function()
   }
 
   local function make_mock_render_object(params)
+    local target_copy = type(params.target) == "table"
+      and { entity = params.target.entity, offset = params.target.offset }
+      or params.target
     local raw_state = {
       valid = true,
       sprite = params.sprite,
       color = params.tint,
-      target = params.target,
+      target = target_copy,
       x_scale = params.x_scale,
       y_scale = params.y_scale,
       writes = 0,

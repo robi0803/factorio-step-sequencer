@@ -68,7 +68,7 @@ function M.is_valid_signal(sig)
     return false
   end
   if sig.quality ~= nil then
-    if not (prototypes.quality and prototypes.quality[sig.quality]) then
+    if type(sig.quality) ~= "string" or not (prototypes.quality and prototypes.quality[sig.quality]) then
       return false
     end
   end
@@ -117,7 +117,8 @@ end
 --- Writes the arithmetic-combinator shell output only when dirty or forced.
 ---@param entry table
 ---@param force boolean|nil
-function M.sync_output(entry, force)
+---@param is_powered boolean|nil
+function M.sync_output(entry, force, is_powered)
   if not force and entry.last_emitted_step == entry.current_step then
     return
   end
@@ -129,14 +130,12 @@ function M.sync_output(entry, force)
   if not (control and control.valid) then
     control = entity.get_or_create_control_behavior()
     entry.control = control
-  end
-  if not (control and control.valid) then
-    return
+    if not (control and control.valid) then
+      return
+    end
   end
 
   local out_sig = entry.config.output_signal
-  PARAMS_BUF.first_constant = 0
-  PARAMS_BUF.operation = "+"
   if entry.current_step > 0 and out_sig ~= nil then
     PARAMS_BUF.second_constant = entry.current_step
     PARAMS_BUF.output_signal = out_sig
@@ -146,7 +145,7 @@ function M.sync_output(entry, force)
   end
   control.parameters = PARAMS_BUF
   entry.last_emitted_step = entry.current_step
-  led_sync(entry, force, M.is_entity_powered(entity))
+  led_sync(entry, force, is_powered)
 end
 
 --- Returns the runtime entry for a unit_number, if registered.
@@ -180,20 +179,42 @@ function M.unregister_unit_number(unit_number)
     return
   end
   local entry = storage.sequencers and storage.sequencers[unit_number]
-  if entry then
-    local interval = (entry.config and entry.config.scan_interval) or 1
-    if storage.buckets then
-      buckets_lib.remove(storage.buckets, unit_number, interval)
-    end
-    if entry.pos_key and storage.pos_index and storage.pos_index[entry.pos_key] == unit_number then
-      storage.pos_index[entry.pos_key] = nil
-    end
-    led.destroy(entry)
-    storage.sequencers[unit_number] = nil
+  if not entry then
+    return
   end
+  local interval = (entry.config and entry.config.scan_interval) or 1
+  if storage.buckets then
+    buckets_lib.remove(storage.buckets, unit_number, interval)
+  end
+  if entry.pos_key and storage.pos_index and storage.pos_index[entry.pos_key] == unit_number then
+    storage.pos_index[entry.pos_key] = nil
+  end
+  led.destroy(entry)
+  storage.sequencers[unit_number] = nil
   if M.on_entity_unregistered then
     M.on_entity_unregistered(unit_number)
   end
+end
+
+local function is_nonnegative_integer(v)
+  return type(v) == "number" and v >= 0 and v < math.huge and v % 1 == 0
+end
+
+--- Reconciles current_step and elapsed_ticks against #steps on cold paths (register, apply_config, migration).
+---@param step_count integer
+---@param raw_step any
+---@param raw_elapsed any
+---@return integer current_step
+---@return integer elapsed_ticks
+local function reconcile_runtime_state(step_count, raw_step, raw_elapsed)
+  if step_count == 0 then
+    return 0, 0
+  end
+  if is_nonnegative_integer(raw_step) and raw_step <= step_count then
+    local elapsed = is_nonnegative_integer(raw_elapsed) and raw_elapsed or 0
+    return raw_step, elapsed
+  end
+  return 1, 0
 end
 
 --- Applies a new config to an existing tracked sequencer (paste, blueprint-over, migration).
@@ -211,13 +232,7 @@ function M.apply_config(entry, raw_config, preserve_runtime)
 
   local count = #clean.steps
   if preserve_runtime then
-    if count == 0 then
-      entry.current_step = 0
-      entry.elapsed_ticks = 0
-    elseif entry.current_step > count then
-      entry.current_step = 1
-      entry.elapsed_ticks = 0
-    end
+    entry.current_step, entry.elapsed_ticks = reconcile_runtime_state(count, entry.current_step, entry.elapsed_ticks)
   else
     entry.current_step = (count > 0) and 1 or 0
     entry.elapsed_ticks = 0
@@ -252,14 +267,11 @@ function M.register_entity(entity, raw_config, runtime_override)
   local current_step = (step_count > 0) and 1 or 0
   local elapsed_ticks = 0
   if runtime_override then
-    local cs = runtime_override.current_step
-    if type(cs) == "number" and cs >= 0 and cs <= step_count then
-      current_step = cs
-    end
-    local et = runtime_override.elapsed_ticks
-    if type(et) == "number" and et >= 0 then
-      elapsed_ticks = et
-    end
+    current_step, elapsed_ticks = reconcile_runtime_state(
+      step_count,
+      runtime_override.current_step,
+      runtime_override.elapsed_ticks
+    )
   end
 
   local pos_key = make_pos_key(entity)
@@ -303,25 +315,29 @@ function M.on_tick(event)
     for j = #list, 1, -1 do
       local unit_number = list[j]
       local entry = sequencers[unit_number]
-      local entity = entry and entry.entity
-      if not entity or not entity.valid then
-        M.unregister_unit_number(unit_number)
+      if not entry then
+        buckets_lib.remove(buckets, unit_number, interval)
       else
-        local status = entity.status
-        local is_powered = status ~= STATUS_NO_POWER
-          and status ~= STATUS_FROZEN
-          and (status ~= STATUS_LOW_POWER or entity.is_connected_to_electric_network())
-        if entry.current_step == 0 and not entry.config.reset_condition then
-          if entry.last_visual_powered ~= is_powered then
-            led_sync(entry, false, is_powered)
-          end
+        local entity = entry.entity
+        if not entity or not entity.valid then
+          M.unregister_unit_number(unit_number)
         else
-          active_entity = entity
-          local changed = eval_tick(entry, is_powered, read_signal)
-          if changed then
-            M.sync_output(entry, false)
-          elseif entry.last_visual_powered ~= is_powered then
-            led_sync(entry, false, is_powered)
+          local status = entity.status
+          local is_powered = status ~= STATUS_NO_POWER
+            and status ~= STATUS_FROZEN
+            and (status ~= STATUS_LOW_POWER or entity.is_connected_to_electric_network())
+          if not is_powered or (entry.current_step == 0 and not entry.config.reset_condition) then
+            if entry.last_visual_powered ~= is_powered then
+              led_sync(entry, false, is_powered)
+            end
+          else
+            active_entity = entity
+            local changed = eval_tick(entry, is_powered, read_signal)
+            if changed then
+              M.sync_output(entry, false, is_powered)
+            elseif entry.last_visual_powered ~= is_powered then
+              led_sync(entry, false, is_powered)
+            end
           end
         end
       end
@@ -464,17 +480,16 @@ local function resolve_blueprint_target(event)
 end
 
 function M.on_player_setup_blueprint(event)
-  local mapping = event.mapping and event.mapping.get()
-  if not mapping then
+  local sequencers = storage.sequencers
+  if not (sequencers and next(sequencers)) then
     return
   end
   local bp = resolve_blueprint_target(event)
   if not bp then
     return
   end
-
-  local sequencers = storage.sequencers
-  if not sequencers then
+  local mapping = event.mapping and event.mapping.get()
+  if not mapping then
     return
   end
 
@@ -497,6 +512,12 @@ function M.on_entity_settings_pasted(event)
     return
   end
 
+  local dst_is_live = dst.name == ENTITY_NAME
+  local dst_is_ghost = dst.type == "entity-ghost" and dst.ghost_name == ENTITY_NAME
+  if not dst_is_live and not dst_is_ghost then
+    return
+  end
+
   local raw_cfg
   if src.name == ENTITY_NAME then
     local src_entry = M.get_entry(src.unit_number)
@@ -505,11 +526,12 @@ function M.on_entity_settings_pasted(event)
     end
     raw_cfg = src_entry.config
   elseif src.type == "entity-ghost" and src.ghost_name == ENTITY_NAME then
-    raw_cfg = src.tags and src.tags.step_sequencer or nil
+    local src_tags = src.tags
+    raw_cfg = src_tags and src_tags.step_sequencer or nil
   else
     -- Source is another arithmetic-combinator type (e.g. vanilla arithmetic combinator): engine overwrote
     -- our shell's arithmetic parameters, so force-restore our live sequencer output immediately!
-    if dst.name == ENTITY_NAME then
+    if dst_is_live then
       local dst_entry = M.get_entry(dst.unit_number)
       if dst_entry then
         M.sync_output(dst_entry, true)
@@ -520,14 +542,14 @@ function M.on_entity_settings_pasted(event)
 
   local serialized = config_lib.serialize_for_blueprint(raw_cfg, M.is_valid_signal)
 
-  if dst.name == ENTITY_NAME then
+  if dst_is_live then
     local dst_entry = M.get_entry(dst.unit_number)
     if not dst_entry then
       M.register_entity(dst, serialized, nil)
       return
     end
     M.apply_config(dst_entry, serialized, false)
-  elseif dst.type == "entity-ghost" and dst.ghost_name == ENTITY_NAME then
+  else
     local tags = dst.tags or {}
     tags.step_sequencer = serialized
     dst.tags = tags
@@ -569,10 +591,18 @@ end
 
 function M.on_configuration_changed()
   M.ensure_storage()
+  storage.pos_index = {}
   local sequencers = storage.sequencers
-  local to_remove = {}
+  local units = {}
+  for unit_number in pairs(sequencers) do
+    units[#units + 1] = unit_number
+  end
+  table.sort(units)
 
-  for unit_number, entry in pairs(sequencers) do
+  local to_remove = {}
+  for i = 1, #units do
+    local unit_number = units[i]
+    local entry = sequencers[unit_number]
     if not (entry.entity and entry.entity.valid) then
       to_remove[#to_remove + 1] = unit_number
     else
@@ -582,14 +612,8 @@ function M.on_configuration_changed()
         storage.pos_index[pos_key] = unit_number
       end
       entry.config = config_lib.migrate_and_sanitize_config(entry.config, M.is_valid_signal)
-      local count = #entry.config.steps
-      if count == 0 then
-        entry.current_step = 0
-        entry.elapsed_ticks = 0
-      elseif entry.current_step > count then
-        entry.current_step = 1
-        entry.elapsed_ticks = 0
-      end
+      entry.current_step, entry.elapsed_ticks =
+        reconcile_runtime_state(#entry.config.steps, entry.current_step, entry.elapsed_ticks)
       entry.control = entry.entity.get_or_create_control_behavior()
       M.sync_output(entry, true)
     end

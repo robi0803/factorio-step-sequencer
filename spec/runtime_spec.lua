@@ -543,5 +543,64 @@ describe("scripts.runtime", function()
       -- Shell output is cleared safely when output_signal was stripped
       assert.is_nil(control.parameters.output_signal)
     end)
+
+    it("clears stale pos_index entries and normalizes malformed fractional runtime counters", function()
+      local runtime = require("scripts.runtime")
+      local entity = make_mock_entity(62, { position = { x = 5, y = 6 } })
+      local entry = runtime.register_entity(entity, {
+        schema_version = 1,
+        steps = { { label = "A" }, { label = "B" } },
+      })
+      _G.storage.pos_index["1:1:999:999"] = 999
+      entry.current_step = 1.5
+      entry.elapsed_ticks = -10
+
+      runtime.on_configuration_changed()
+
+      assert.is_nil(_G.storage.pos_index["1:1:999:999"])
+      assert.are.equal(62, _G.storage.pos_index["1:1:5:6"])
+      assert.are.equal(1, entry.current_step)
+      assert.are.equal(0, entry.elapsed_ticks)
+    end)
+
+    it("fires on_entity_unregistered once and self-heals orphaned bucket entries in on_tick", function()
+      local runtime = require("scripts.runtime")
+      local buckets_lib = require("scripts.lib.buckets")
+      local entity = make_mock_entity(63)
+      runtime.register_entity(entity, { schema_version = 1, steps = { { label = "A" } } })
+
+      local unreg_calls = 0
+      runtime.on_entity_unregistered = function()
+        unreg_calls = unreg_calls + 1
+      end
+
+      runtime.unregister_unit_number(63)
+      runtime.unregister_unit_number(63)
+      assert.are.equal(1, unreg_calls)
+
+      -- Inject an orphaned unit_number directly into buckets and confirm on_tick heals it
+      buckets_lib.add(_G.storage.buckets, 9999, 1)
+      assert.are.same({ 9999 }, buckets_lib.get_active_list(_G.storage.buckets, 1, 0))
+      runtime.on_tick({ tick = 0 })
+      assert.are.same({}, buckets_lib.get_active_list(_G.storage.buckets, 1, 0))
+      assert.are.equal(1, unreg_calls)
+    end)
+
+    it("rejects non-string quality values in is_valid_signal and defers blueprint mapping when empty", function()
+      local runtime = require("scripts.runtime")
+      assert.is_false(runtime.is_valid_signal({ type = "item", name = "iron-plate", quality = 123 }))
+
+      local mapping_called = false
+      runtime.on_player_setup_blueprint({
+        player_index = 1,
+        mapping = {
+          get = function()
+            mapping_called = true
+            return {}
+          end,
+        },
+      })
+      assert.is_false(mapping_called)
+    end)
   end)
 end)
