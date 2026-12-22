@@ -21,24 +21,37 @@ local function make_mock_data_raw()
     }
   end
 
+  local base_arith = {
+    type = "arithmetic-combinator",
+    name = "arithmetic-combinator",
+    icon = "__base__/graphics/icons/arithmetic-combinator.png",
+    icon_size = 64,
+    max_health = 150,
+    active_energy_usage = "1kW",
+    minable = { mining_time = 0.1, result = "arithmetic-combinator" },
+    fast_replaceable_group = "arithmetic-combinator",
+    sprites = {
+      north = dir_layers(),
+      east = dir_layers(),
+      south = dir_layers(),
+      west = dir_layers(),
+    },
+  }
+  local op_fields = {
+    "plus_symbol_sprites", "minus_symbol_sprites", "multiply_symbol_sprites",
+    "divide_symbol_sprites", "modulo_symbol_sprites", "power_symbol_sprites",
+    "left_shift_symbol_sprites", "right_shift_symbol_sprites",
+    "and_symbol_sprites", "or_symbol_sprites", "xor_symbol_sprites",
+  }
+  for i = 1, #op_fields do
+    base_arith[op_fields[i]] = {
+      north = { filename = "__base__/graphics/entity/combinator/arithmetic-combinator-displays.png" },
+    }
+  end
+
   return {
     ["arithmetic-combinator"] = {
-      ["arithmetic-combinator"] = {
-        type = "arithmetic-combinator",
-        name = "arithmetic-combinator",
-        icon = "__base__/graphics/icons/arithmetic-combinator.png",
-        icon_size = 64,
-        max_health = 150,
-        active_energy_usage = "1kW",
-        minable = { mining_time = 0.1, result = "arithmetic-combinator" },
-        fast_replaceable_group = "arithmetic-combinator",
-        sprites = {
-          north = dir_layers(),
-          east = dir_layers(),
-          south = dir_layers(),
-          west = dir_layers(),
-        },
-      },
+      ["arithmetic-combinator"] = base_arith,
     },
     ["item"] = {
       ["arithmetic-combinator"] = {
@@ -95,7 +108,13 @@ describe("prototypes.step-sequencer", function()
       assert.are.equal("__step-sequencer__/graphics/entity/step-sequencer-shadow.png", layers[2].filename)
       assert.is_true(layers[2].draw_as_shadow)
       assert.are.equal("__core__/graphics/empty.png", entity.plus_symbol_sprites[dir].filename)
+      assert.are.equal("__core__/graphics/empty.png", entity.multiply_symbol_sprites[dir].filename)
+      assert.are.equal("__core__/graphics/empty.png", entity.xor_symbol_sprites[dir].filename)
       assert.are.equal("__core__/graphics/empty.png", entity.activity_led_sprites[dir].filename)
+      assert.are.equal(
+        "__base__/graphics/entity/combinator/arithmetic-combinator-displays.png",
+        data_raw["arithmetic-combinator"]["arithmetic-combinator"].multiply_symbol_sprites.north.filename
+      )
       assert.are.equal(
         "__base__/graphics/entity/combinator/arithmetic-combinator.png",
         data_raw["arithmetic-combinator"]["arithmetic-combinator"].sprites[dir].layers[1].filename
@@ -133,9 +152,12 @@ describe("prototypes.step-sequencer", function()
     -- LED and screen overlay sprite assertions
     assert.are.equal("sprite", protos[5].type)
     assert.are.equal("step-sequencer-led", protos[5].name)
+    assert.is_true(protos[5].draw_as_glow)
     assert.are.equal("step-sequencer-screen-0", protos[6].name)
+    assert.is_false(protos[6].draw_as_glow)
     assert.are.equal(0, protos[6].x)
     assert.are.equal("step-sequencer-screen-32", protos[38].name)
+    assert.is_true(protos[38].draw_as_glow)
     assert.are.equal(32 * 30, protos[38].x)
   end)
 end)

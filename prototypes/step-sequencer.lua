@@ -15,6 +15,20 @@ local MAX_STEPS = 32
 -- entity origin, so the whole frame (entity + shadow catcher) shifts down by util.by_pixel(0, 6).
 local SPRITE_SHIFT = { 0, 0.1875 }
 
+local OPERATOR_SYMBOL_FIELDS = {
+  "plus_symbol_sprites",
+  "minus_symbol_sprites",
+  "multiply_symbol_sprites",
+  "divide_symbol_sprites",
+  "modulo_symbol_sprites",
+  "power_symbol_sprites",
+  "left_shift_symbol_sprites",
+  "right_shift_symbol_sprites",
+  "and_symbol_sprites",
+  "or_symbol_sprites",
+  "xor_symbol_sprites",
+}
+
 local function make_empty_4way()
   local empty = { filename = EMPTY_SPRITE_PATH, width = 1, height = 1 }
   return {
@@ -79,9 +93,11 @@ function M.build_prototypes(data_raw, deepcopy)
     south = make_dir_layers(FRAME_SIZE * 2),
     west = make_dir_layers(FRAME_SIZE * 3),
   }
-  -- Blank out inherited arithmetic-combinator "+" symbol & single activity LED so they don't collide
-  -- with our custom pixel display and 4+4 side LED strip.
-  entity.plus_symbol_sprites = make_empty_4way()
+  -- Blank out all 11 inherited arithmetic-combinator operator symbols (including default "*") &
+  -- single activity LED so they never collide with our custom pixel display and 4+4 side LED strip.
+  for i = 1, #OPERATOR_SYMBOL_FIELDS do
+    entity[OPERATOR_SYMBOL_FIELDS[i]] = make_empty_4way()
+  end
   entity.activity_led_sprites = make_empty_4way()
 
   local item = deepcopy(base_item)
@@ -141,6 +157,7 @@ function M.build_prototypes(data_raw, deepcopy)
     filename = LED_SPRITE_PATH,
     width = 12,
     height = 12,
+    draw_as_glow = true,
     flags = { "no-crop" },
   }
 
@@ -154,6 +171,7 @@ function M.build_prototypes(data_raw, deepcopy)
       y = 0,
       width = SCREEN_FRAME_W,
       height = SCREEN_FRAME_H,
+      draw_as_glow = step > 0,
       flags = { "no-crop" },
     }
   end
