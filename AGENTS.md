@@ -1,6 +1,6 @@
 # AGENTS.md — Factorio Step Sequencer Mod
 
-Factorio 2.0 / Space Age mod (`step-sequencer`) adding a single hardware-inspired **Step Sequencer** combinator (1×2 `arithmetic-combinator` shell) that tracks up to 32 ordered stages and emits the active step index on a configurable output signal.
+Factorio 2.1 (base game + optional Space Age) mod (`step-sequencer`) adding a single hardware-inspired **Step Sequencer** combinator (1×2 `arithmetic-combinator` shell) that tracks up to 32 ordered stages and emits the active step index on a configurable output signal.
 
 ## Spec-Anchored Docs (Read Before Editing)
 
@@ -8,15 +8,16 @@ Factorio 2.0 / Space Age mod (`step-sequencer`) adding a single hardware-inspire
 - [docs/architecture.md](docs/architecture.md) — Data schemas, tick evaluation priority chain, UPS/bucketing invariants, blueprint/migration contracts, and Blender pipeline specs.
 - Keep both docs updated whenever behavior, schemas, or invariants change; make targeted incremental edits rather than full rewrites.
 
-## Factorio 2.0 API & Architecture Rules
+## Factorio 2.1 API & Architecture Rules
 
-- **Lua 5.2 + Factorio 2.0 only:** Never use Factorio 1.1 APIs.
+- **Lua 5.2 + Factorio 2.1 only:** Never use Factorio 1.1 APIs.
   - Persistent runtime state lives in `storage` (NOT `global`).
   - Use `defines.wire_connector_id.combinator_input_red` / `combinator_input_green` / `combinator_output_red` / `combinator_output_green` (NOT legacy `defines.wire_type` or `get_circuit_network` on `on_tick`).
   - Read circuit signals via zero-allocation `entity.get_signal(signal_id, wire_a, wire_b)` (passing both input connectors in one call for `"both"` wire mode). Never call `get_signals()` on the `on_tick` hot path.
+  - Reject special virtual signals (`signal-each`, `signal-anything`, `signal-everything`, and any `proto.special`) across sanitizer, runtime, and GUI.
 - **Direct Shell Output (v1):** No hidden child entities. Emit `output_signal = current_step` via `LuaArithmeticCombinatorControlBehavior` (`0 + current_step -> output_signal`, or clear output when `current_step == 0`). Guard writes with `last_emitted_step` so steady-state ticks are read-only.
 - **Strict Per-Tick Priority Chain:**
-  1. Validity & `no_power` guard (freeze `elapsed_ticks` when unpowered; `N == 0` -> `current_step = 0`).
+  1. Validity & power/freeze guard via shared `runtime.is_entity_powered(entity)` (freezes `elapsed_ticks` on `no_power`, Aquilo `frozen`, or disconnected `low_power`; mild brownouts keep running; `N == 0` -> `current_step = 0`).
   2. Global `reset_condition` (overrides active/halted state -> `current_step = 1`, `elapsed_ticks = 0`, stop for this tick).
   3. Halted check (`current_step == 0` -> return).
   4. Active step trigger (`"circuit"` | `"time"` | `nil` hold) — **at most one transition per scan tick** (never cascade `1 -> 2 -> 3` in one tick).

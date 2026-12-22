@@ -2,7 +2,7 @@ local M = {}
 
 M.SCHEMA_VERSION = 1
 M.MAX_STEPS = 32
-M.MAX_LABEL_LENGTH = 64
+M.MAX_LABEL_LENGTH = 32
 M.INTERVAL_LIST = { 1, 5, 15, 30, 60 }
 M.ALLOWED_INTERVALS = { [1] = true, [5] = true, [15] = true, [30] = true, [60] = true }
 

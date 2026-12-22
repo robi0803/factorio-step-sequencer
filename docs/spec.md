@@ -1,6 +1,6 @@
 # Step Sequencer â€” Functional Specification (v1)
 
-Target Platform: **Factorio 2.0 / Space Age**  
+Target Platform: **Factorio 2.1** (base game + optional Space Age)  
 Mod Name: `step-sequencer`
 
 ## 1. Overview & Design Philosophy
@@ -22,7 +22,7 @@ The **Step Sequencer** mod introduces a single hardware-inspired circuit entityâ
 
 - **Base Prototype:** Cloned from `arithmetic-combinator` (1Ã—2 tile footprint, 4-way rotation, alt-mode directional arrows, native hover tooltips, isolated 4-terminal Red/Green input and output connectors).
 - **Physical Properties:** Stack size `50`, health `150`, `1 kW` active electric energy consumption, minable back into the Step Sequencer item.
-- **Tech Tree:** Unlocked with **Circuit network** + **Advanced circuit** prerequisites (alongside the vanilla 2.0 Selector Combinator).
+- **Tech Tree:** Unlocked via a dedicated red+green science technology (`100` Automation + Logistic science) with **Circuit network** + **Advanced circuit** prerequisites.
 - **Crafting Recipe:** `2 Advanced circuits + 2 Decider combinators + 5 Copper cables`.
 
 ## 3. Functional Behavior
@@ -42,10 +42,10 @@ The **Step Sequencer** mod introduces a single hardware-inspired circuit entityâ
 - **Global Reset (`reset_condition`):** Optional single circuit condition. Overrides normal progression (including from halted state `0`), sets `current_step = 1` (or `0` if `N == 0`), resets `elapsed_ticks = 0`, and holds at Step `1` while continuously true.
 
 ### 3.2 Timing Guarantees
-- **Power Guard (`no_power`):** When unpowered, evaluation is skipped and `elapsed_ticks` freezes.
+- **Power & Freeze Guard:** When `no_power`, Aquilo `frozen`, or disconnected from any electric network (residual-energy `low_power`), evaluation is skipped, `elapsed_ticks` freezes, and LEDs/screen go dark. Mild brownouts (still connected to an active electric network) continue operating.
 - **At Most One Transition Per Scan Tick:** Never cascades across multiple steps in a single tick. Every step stays observable for at least one scan interval.
 - **1-Tick Output Latency:** Output changes written during tick `t` are observed by downstream combinators on tick `t + 1` (matching vanilla combinators).
-- **Self-Transitions:** `next_step == current_step` is valid and resets `elapsed_ticks = 0` without changing the output signal.
+- **Single-Step Loop:** A 1-step sequence in `"loop"` mode resets `elapsed_ticks = 0` on trigger without changing the output signal.
 - **Scan Interval (`scan_interval`):** Configurable polling rate (`1t / 60 Hz` default; presets `1t`, `5t`, `15t`, `30t`, `60t / 1 Hz`). Higher intervals reduce megabase UPS cost with the trade-off that input pulses shorter than `scan_interval` may be missed and timers resolve on scan boundaries.
 
 ## 4. GUI Specification
@@ -83,10 +83,11 @@ The **Step Sequencer** mod introduces a single hardware-inspired circuit entityâ
   - `Loop` (`1 -> 2 -> 3 -> 1`) and `Halt` (`3 -> 0` output cleared, restarted by `reset_condition`).
   - `"circuit"` triggers across Red, Green, Both wires, constant vs. signal-vs-signal, and Space Age quality signals.
   - `"time"` triggers advancing accurately at configured duration; `nil` holding indefinitely until reset.
-  - Forward, backward, and self `next_step` jumps; no multi-step single-tick cascades; 1-tick output propagation; `no_power` freeze; `next_step` remapping on reorder/delete.
+  - Strict linear progression with no multi-step single-tick cascades; 1-tick output propagation; disconnected/`no_power`/Aquilo `frozen` freeze (while mild brownouts keep running); `current_step` tracking on reorder/delete.
   - Global Reset priority over active steps and halted state, holding Step `1` while true.
+  - Special virtual signals (`signal-each`, `signal-anything`, `signal-everything`) rejected safely across sanitizer, runtime, and GUI.
 - **Persistence & Multiplayer:**
-  - Blueprints (live and unbuilt ghosts) isolated by value, starting fresh at Step `1` (or `0` if empty), surviving robot/space-platform revival, Shift-Right/Left copy-paste (live and ghost targets), and `on_entity_cloned`.
+  - Blueprints (live, unbuilt ghosts, and stamped over existing live sequencers via `on_blueprint_settings_pasted`) isolated by value, starting fresh at Step `1` (or `0` if empty), surviving robot/space-platform revival, death ghosts (`on_post_entity_died`), quality fast-replace upgrades, Shift-Right/Left copy-paste (including safe recovery after pasting from a vanilla arithmetic combinator), and `on_entity_cloned`.
   - Save/load preserves `current_step` and `elapsed_ticks`; removed modded signals sanitized safely without crashing.
   - Factorio heavy-mode desync check passes.
 - **Performance:** 500 active sequencers (mix of `1t` and `15tâ€“60t`) run `< 0.5 ms/tick` in `show-time-usage` with no GC spikes.

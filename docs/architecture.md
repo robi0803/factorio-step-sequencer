@@ -1,11 +1,12 @@
 # Step Sequencer — Architecture & Technical Invariants
 
-This document defines the runtime architecture, data schemas, performance invariants, and asset pipeline specifications for `step-sequencer` (Factorio 2.0 / Space Age).
+This document defines the runtime architecture, data schemas, performance invariants, and asset pipeline specifications for `step-sequencer` (Factorio 2.1, base game + optional Space Age).
 
 ## 1. Prototype & I/O Architecture
 
 - **Entity Shell:** Cloned from `data.raw["arithmetic-combinator"]["arithmetic-combinator"]`, named `"step-sequencer"`.
   - Retains isolated 4-terminal I/O (`combinator_input_red`, `combinator_input_green`, `combinator_output_red`, `combinator_output_green`), 1×2 footprint, 4-way rotation, and `1 kW` electric energy usage.
+  - `data-updates.lua` (ordered after optional `? space-age`) copies `heating_energy` from `arithmetic-combinator` so `step-sequencer` freezes identically on Aquilo when Space Age is enabled.
 - **Direct Shell Output (v1):**
   - No hidden child entities.
   - On step/output change, update `LuaArithmeticCombinatorControlBehavior.parameters` to evaluate `0 + current_step -> output_signal` (or clear `output_signal` when `current_step == 0`).
@@ -16,7 +17,7 @@ This document defines the runtime architecture, data schemas, performance invari
 
 ### 2.1 Blueprintable Config (`config` / `tags.step_sequencer`)
 
-Optional fields (`label`, `trigger`, `next_step`, `reset_condition`) are omitted when `nil` to keep blueprint strings compact.
+Optional fields (`label`, `trigger`, `reset_condition`) are omitted when `nil` to keep blueprint strings compact.
 
 ```lua
 ---@class SequencerConfig
@@ -78,9 +79,9 @@ storage = {
 
 On each active scan tick for a sequencer, execute strictly in order:
 
-1. **Validity & Power Guard:**
+1. **Validity & Power/Freeze Guard:**
    - If `not entity.valid`, remove entry and return.
-   - If `entity.status == defines.entity_status.no_power`, skip evaluation and freeze `elapsed_ticks` (ensure LED overlay is dark).
+   - Evaluate shared `runtime.is_entity_powered(entity)`: returns `false` on `no_power`, Aquilo `frozen`, or disconnected `low_power` (`status == low_power and not entity.is_connected_to_electric_network()`), freezing `elapsed_ticks` and turning LED/screen overlays dark. Connected brownouts return `true`.
    - If `#steps == 0`, enforce `current_step = 0`, clear output if dirty, and return.
 2. **Priority 1 — Global Reset (`reset_condition`):**
    - Evaluated regardless of `current_step` (including when `0` / halted).
@@ -105,19 +106,19 @@ On each active scan tick for a sequencer, execute strictly in order:
 ## 5. Lifecycle, Blueprints, Copy-Paste & Migrations
 
 - **Registration & Cleanup:**
-  - Build/Revive events: `on_built_entity`, `on_robot_built_entity`, `on_space_platform_built_entity`, `script_raised_built`, `script_raised_revive`.
-  - Destruction events: `script.register_on_object_destroyed(entity)` (guaranteed catch-all) plus `on_player_mined_entity`, `on_robot_mined_entity`, `on_space_platform_mined_entity`, `on_entity_died`, `script_raised_destroy`. On destroy: remove from `storage.sequencers` and interval buckets, destroy `led_render_id` if valid, and close any open GUI targeting that `unit_number`.
-- **Blueprints (`on_player_setup_blueprint`):**
-  - Iterate `event.mapping.get()`.
-  - Skip unbuilt `entity-ghost` entries so their existing `tags.step_sequencer` are preserved verbatim.
-  - For live `step-sequencer` entities, deep-copy `config` (excluding `current_step`/`elapsed_ticks`) and write via `blueprint.set_blueprint_entity_tags(index, { step_sequencer = serialized })`.
+  - Build/Revive events: `on_built_entity`, `on_robot_built_entity`, `on_space_platform_built_entity`, `script_raised_built`, `script_raised_revive`. Fast-replace quality upgrades recover `config`, `current_step`, and `elapsed_ticks` via `storage.pos_index` when the replaced entity at the same `(surface, force, position)` is invalidated before `on_built`.
+  - Destruction events: `script.register_on_object_destroyed(entity)` (guaranteed catch-all) plus `on_player_mined_entity`, `on_robot_mined_entity`, `on_space_platform_mined_entity`, `on_entity_died` (stashes serialized config for `on_post_entity_died` to stamp onto `event.ghost.tags`), and `script_raised_destroy`. On destroy: remove from `storage.sequencers`, `storage.pos_index`, and interval buckets, destroy LED/screen render objects, and close any open GUI targeting that `unit_number`.
+  - Rotation & Flip: `on_player_rotated_entity` and `on_player_flipped_entity` resync LED/screen offsets immediately.
+- **Blueprints (`on_player_setup_blueprint` & `on_blueprint_settings_pasted`):**
+  - `on_player_setup_blueprint` skips unbuilt `entity-ghost` entries so their existing `tags.step_sequencer` are preserved verbatim, and serializes live configs (excluding runtime fields).
+  - `on_blueprint_settings_pasted` applies `event.tags.step_sequencer` through unified `runtime.apply_config` (or force-restores live output if no tags are present).
 - **Settings Copy-Paste (`on_entity_settings_pasted`):**
-  - When source is `step-sequencer` and destination is `step-sequencer`, deep-copy `config`, reset `current_step = (#steps > 0) and 1 or 0`, `elapsed_ticks = 0`, sync shell output/LED, update bucket if `scan_interval` changed, and refresh open GUI.
+  - When source is `step-sequencer` (live or ghost) and destination is `step-sequencer`, apply via unified `runtime.apply_config`. When source is another `arithmetic-combinator` type (e.g., vanilla arithmetic combinator), force `sync_output(dst_entry, true)` to immediately restore sequencer output.
   - When destination is a `step-sequencer` ghost, update `destination.tags` directly.
 - **Cloning (`on_entity_cloned`):** Deep-copy both `config` and runtime state (`current_step`, `elapsed_ticks`), register the new `unit_number`, and sync output/LED.
 - **Schema Migration & Sanitization (`migrate_and_sanitize_config(cfg, is_valid_signal)`):**
   - Single defensive function invoked from both `on_configuration_changed` and blueprint/paste deserialization.
-  - Upgrades older `schema_version` payloads to `1`, clamps `scan_interval` and `next_step` bounds, truncates `label` to 32 chars, caps steps at `32`, and strips invalid `SignalID`s (e.g., from removed mods) without crashing.
+  - Upgrades older `schema_version` payloads to `1`, clamps `scan_interval`, truncates `label` to 32 chars, caps steps at `32`, and strips invalid or special virtual `SignalID`s (`signal-each`, `signal-anything`, `signal-everything`, or removed-mod signals) without crashing.
 
 ## 6. Module Layout & Pure-Lua Test Boundary
 

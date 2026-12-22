@@ -124,7 +124,7 @@ describe("scripts.lib.config", function()
       end
     end)
 
-    it("enforces max 32 steps, 64-char labels, and valid intervals", function()
+    it("enforces max 32 steps, 32-char labels, and valid intervals", function()
       local steps = {}
       for i = 1, 40 do
         steps[i] = {
@@ -143,7 +143,7 @@ describe("scripts.lib.config", function()
       assert.are.equal("loop", clean.end_behavior)
       assert.are.equal(1, clean.scan_interval)
       assert.are.equal(32, #clean.steps)
-      assert.are.equal(64, #clean.steps[1].label)
+      assert.are.equal(32, #clean.steps[1].label)
       assert.are.equal(1, clean.steps[1].trigger.duration_ticks)
     end)
   end)

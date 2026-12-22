@@ -17,6 +17,11 @@ assets/blender/*.blend
 luacov.stats.out
 luacov.report.out
 
+# Local multi-model council secrets & review transcripts
+.env
+.env.*
+tools/council_out/
+
 # Editor & OS files
 .DS_Store
 Thumbs.db
