@@ -35,6 +35,16 @@ local TRIGGER_MODE_ITEMS = {
   { "step-sequencer.gui-mode-time" },
 }
 
+-- Inactive: Wube gui_color.grey (128,128,128); Active (green row): dark charcoal (48,48,48)
+local NO_LABEL_ACTIVE = { "", "[color=48,48,48]", { "step-sequencer.gui-no-label" }, "[/color]" }
+local NO_LABEL_INACTIVE = { "", "[color=128,128,128]", { "step-sequencer.gui-no-label" }, "[/color]" }
+local COLOR_ACTIVE_MUTED = { 48, 48, 48 }
+local COLOR_WHITE = { 1, 1, 1 }
+local STATUS_CAPTION_NO_POWER = { "step-sequencer.gui-status-no-power" }
+local STATUS_CAPTION_DISABLED = { "step-sequencer.gui-status-disabled" }
+local STATUS_CAPTION_WORKING = { "step-sequencer.gui-status-working" }
+local ACTIVE_CAPTION_DISABLED = { "step-sequencer.gui-active-disabled" }
+
 local function interval_to_index(interval)
   for i = 1, #SCAN_INTERVAL_VALUES do
     if SCAN_INTERVAL_VALUES[i] == interval then
@@ -264,34 +274,32 @@ local function build_condition_strip(parent, cond, scope, step_idx, signal_badge
   end
 end
 
-local function close_picker_for_player(player_index)
-  local player = game.get_player(player_index)
+local function destroy_screen_frame(player, frame_name)
   if player and player.valid then
-    local picker = player.gui.screen[PICKER_FRAME_NAME]
-    if picker and picker.valid then
-      picker.destroy()
+    local frame = player.gui.screen[frame_name]
+    if frame and frame.valid then
+      frame.destroy()
     end
-  end
-  if storage.open_guis and storage.open_guis[player_index] then
-    storage.open_guis[player_index].picker_target = nil
-    storage.open_guis[player_index].picker_tf = nil
   end
 end
 
-local function close_label_editor_for_player(player_index)
-  local player = game.get_player(player_index)
-  if player and player.valid then
-    local editor = player.gui.screen[LABEL_FRAME_NAME]
-    if editor and editor.valid then
-      editor.destroy()
-    end
-  end
-  if storage.open_guis and storage.open_guis[player_index] then
-    storage.open_guis[player_index].label_tf = nil
+local function close_picker_for_player(player_index, player)
+  destroy_screen_frame(player or game.get_player(player_index), PICKER_FRAME_NAME)
+  local state = storage.open_guis and storage.open_guis[player_index]
+  if state then
+    state.picker_tf = nil
   end
 end
 
---- Builds the hover tooltip string and change-detection signature for a single circuit network.
+local function close_label_editor_for_player(player_index, player)
+  destroy_screen_frame(player or game.get_player(player_index), LABEL_FRAME_NAME)
+  local state = storage.open_guis and storage.open_guis[player_index]
+  if state then
+    state.label_tf = nil
+  end
+end
+
+--- Builds the hover tooltip string for a single circuit network.
 local function build_network_tooltip(net, wire_label, color_name)
   local header = string.format(
     "[font=default-bold]Signals\n%s: [color=%s]%d[/color][/font]",
@@ -301,11 +309,10 @@ local function build_network_tooltip(net, wire_label, color_name)
   )
   local signals = net.signals
   if not signals or #signals == 0 then
-    return header .. "\nNo signals", tostring(net.network_id) .. ":empty"
+    return header .. "\nNo signals"
   end
 
   local lines = { header }
-  local sig_parts = { tostring(net.network_id) }
   local row_items = {}
   local limit = math.min(#signals, 24)
   for i = 1, limit do
@@ -317,7 +324,6 @@ local function build_network_tooltip(net, wire_label, color_name)
         lines[#lines + 1] = table.concat(row_items, "   ")
         row_items = {}
       end
-      sig_parts[#sig_parts + 1] = s.signal.name .. ":" .. (s.signal.quality or "n") .. "=" .. tostring(s.count)
     end
   end
   if #row_items > 0 then
@@ -326,7 +332,31 @@ local function build_network_tooltip(net, wire_label, color_name)
   if #signals > limit then
     lines[#lines + 1] = string.format("... (+%d more)", #signals - limit)
   end
-  return table.concat(lines, "\n"), table.concat(sig_parts, ";")
+  return table.concat(lines, "\n")
+end
+
+local function set_network_tooltips(lbl, info, tip)
+  if lbl and lbl.valid then
+    lbl.tooltip = tip
+  end
+  if info and info.valid then
+    info.tooltip = tip
+  end
+end
+
+local function add_network_widgets(flow, caption_key, net_id, tip)
+  local lbl = flow.add({
+    type = "label",
+    caption = { caption_key, net_id },
+    tooltip = tip,
+  })
+  local info = flow.add({
+    type = "sprite",
+    sprite = "info_no_border",
+    resize_to_sprite = true,
+    tooltip = tip,
+  })
+  return lbl, info
 end
 
 --- Updates one side (Input or Output) of the vanilla-style subheader circuit-connection strip.
@@ -337,44 +367,35 @@ local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id,
 
   local red_id = red_net and red_net.network_id or 0
   local green_id = green_net and green_net.network_id or 0
-  local net_key = tostring(red_id) .. "|" .. tostring(green_id)
 
-  local red_tip, red_sig = nil, "none"
-  local green_tip, green_sig = nil, "none"
+  local red_tip = nil
+  local green_tip = nil
   if red_net then
-    red_tip, red_sig = build_network_tooltip(red_net, "Red circuit network", "red")
+    red_tip = build_network_tooltip(red_net, "Red circuit network", "red")
   end
   if green_net then
-    green_tip, green_sig = build_network_tooltip(green_net, "Green circuit network", "green")
+    green_tip = build_network_tooltip(green_net, "Green circuit network", "green")
   end
 
-  local sig_key = red_sig .. "|" .. green_sig
-  if conn_state and conn_state.net_key == net_key then
-    if conn_state.sig_key == sig_key then
-      return conn_state
+  if conn_state and conn_state.red_id == red_id and conn_state.green_id == green_id then
+    if conn_state.red_tip ~= red_tip then
+      conn_state.red_tip = red_tip
+      set_network_tooltips(conn_state.red_lbl, conn_state.red_info, red_tip)
     end
-    conn_state.sig_key = sig_key
-    if red_net then
-      if conn_state.red_lbl and conn_state.red_lbl.valid then
-        conn_state.red_lbl.tooltip = red_tip
-      end
-      if conn_state.red_info and conn_state.red_info.valid then
-        conn_state.red_info.tooltip = red_tip
-      end
-    end
-    if green_net then
-      if conn_state.green_lbl and conn_state.green_lbl.valid then
-        conn_state.green_lbl.tooltip = green_tip
-      end
-      if conn_state.green_info and conn_state.green_info.valid then
-        conn_state.green_info.tooltip = green_tip
-      end
+    if conn_state.green_tip ~= green_tip then
+      conn_state.green_tip = green_tip
+      set_network_tooltips(conn_state.green_lbl, conn_state.green_info, green_tip)
     end
     return conn_state
   end
 
   flow.clear()
-  local next_state = { net_key = net_key, sig_key = sig_key }
+  local next_state = {
+    red_id = red_id,
+    green_id = green_id,
+    red_tip = red_tip,
+    green_tip = green_tip,
+  }
   if not red_net and not green_net then
     flow.add({ type = "label", caption = { "gui-control-behavior.not-connected" } })
     return next_state
@@ -383,34 +404,77 @@ local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id,
   flow.add({ type = "label", caption = { "gui-control-behavior.connected-to-network" } })
 
   if red_net then
-    next_state.red_lbl = flow.add({
-      type = "label",
-      caption = { "gui-control-behavior.red-network-id", red_id },
-      tooltip = red_tip,
-    })
-    next_state.red_info = flow.add({
-      type = "sprite",
-      sprite = "info_no_border",
-      resize_to_sprite = true,
-      tooltip = red_tip,
-    })
+    next_state.red_lbl, next_state.red_info =
+      add_network_widgets(flow, "gui-control-behavior.red-network-id", red_id, red_tip)
   end
-
   if green_net then
-    next_state.green_lbl = flow.add({
-      type = "label",
-      caption = { "gui-control-behavior.green-network-id", green_id },
-      tooltip = green_tip,
-    })
-    next_state.green_info = flow.add({
-      type = "sprite",
-      sprite = "info_no_border",
-      resize_to_sprite = true,
-      tooltip = green_tip,
-    })
+    next_state.green_lbl, next_state.green_info =
+      add_network_widgets(flow, "gui-control-behavior.green-network-id", green_id, green_tip)
   end
 
   return next_state
+end
+
+local function style_step_row_frame(rframe, style_name)
+  if style_name then
+    rframe.style = style_name
+  end
+  rframe.style.horizontally_stretchable = true
+  rframe.style.left_padding = 6
+  rframe.style.right_padding = 6
+end
+
+local function set_count_overlay_caption(elem, val)
+  local txt = format_signal_count(val)
+  if txt ~= "" then
+    elem.caption = "[color=255,255,255]" .. txt .. "[/color]"
+  else
+    elem.caption = ""
+  end
+end
+
+local function update_step_row(gui_state, steps, i, is_active, is_powered)
+  local rframe = gui_state.row_frames and gui_state.row_frames[i]
+  local led = gui_state.row_leds and gui_state.row_leds[i]
+  local idx_lbl = gui_state.row_indices and gui_state.row_indices[i]
+  local step_lbl = gui_state.row_labels and gui_state.row_labels[i]
+  local hold_lbl = gui_state.row_hold_labels and gui_state.row_hold_labels[i]
+  local step = steps[i]
+
+  if rframe and rframe.valid then
+    local target_style = is_active and "decider_combinator_fulfilled_frame" or "decider_combinator_frame"
+    if rframe.style.name ~= target_style then
+      style_step_row_frame(rframe, target_style)
+    end
+  end
+  if led and led.valid then
+    led.visible = is_active
+    if is_active then
+      led.sprite = is_powered and "utility/status_working" or "utility/status_yellow"
+    end
+  end
+  if idx_lbl and idx_lbl.valid then
+    if is_active then
+      idx_lbl.caption = string.format("[color=28,28,28][font=default-bold]#%d[/font][/color]", i)
+    else
+      idx_lbl.caption = "#" .. tostring(i)
+    end
+  end
+  if step_lbl and step_lbl.valid and step then
+    local has_label = step.label and step.label ~= ""
+    if has_label then
+      if is_active then
+        step_lbl.caption = "[color=28,28,28]" .. step.label .. "[/color]"
+      else
+        step_lbl.caption = step.label
+      end
+    else
+      step_lbl.caption = is_active and NO_LABEL_ACTIVE or NO_LABEL_INACTIVE
+    end
+  end
+  if hold_lbl and hold_lbl.valid then
+    hold_lbl.style.font_color = is_active and COLOR_ACTIVE_MUTED or COLOR_WHITE
+  end
 end
 
 --- Updates live telemetry captions, status LEDs, active-row indicators, and circuit subheader.
@@ -448,40 +512,74 @@ function M.refresh_live(gui_state, entry)
     )
   end
 
+  local status_key
   if not is_powered then
-    gui_state.status_led.sprite = "utility/status_yellow"
-    gui_state.status_label.caption = { "step-sequencer.gui-status-no-power" }
+    status_key = 1
   elseif cur == 0 then
-    gui_state.status_led.sprite = "utility/status_not_working"
-    gui_state.status_label.caption = { "step-sequencer.gui-status-disabled" }
+    status_key = 2
   else
-    gui_state.status_led.sprite = "utility/status_working"
-    gui_state.status_label.caption = { "step-sequencer.gui-status-working" }
+    status_key = 3
   end
-
-  local active_caption
-  local duration_ticks = nil
-  if cur > 0 and steps[cur] then
-    local lbl = steps[cur].label
-    if lbl and lbl ~= "" then
-      active_caption = { "step-sequencer.gui-active-step-labeled", cur, lbl }
+  if gui_state.last_status_key ~= status_key then
+    gui_state.last_status_key = status_key
+    local status_sprite, status_caption
+    if status_key == 1 then
+      status_sprite = "utility/status_yellow"
+      status_caption = STATUS_CAPTION_NO_POWER
+    elseif status_key == 2 then
+      status_sprite = "utility/status_not_working"
+      status_caption = STATUS_CAPTION_DISABLED
     else
-      active_caption = { "step-sequencer.gui-active-step", cur }
+      status_sprite = "utility/status_working"
+      status_caption = STATUS_CAPTION_WORKING
     end
-    local trig = steps[cur].trigger
-    if trig and trig.mode == "time" then
-      duration_ticks = trig.duration_ticks
+    if gui_state.status_led and gui_state.status_led.valid then
+      gui_state.status_led.sprite = status_sprite
     end
-  else
-    active_caption = { "step-sequencer.gui-active-disabled" }
+    if gui_state.status_label and gui_state.status_label.valid then
+      gui_state.status_label.caption = status_caption
+    end
   end
 
-  local elapsed_str = time_format.format_elapsed(entry.elapsed_ticks, duration_ticks)
-  if gui_state.active_label and gui_state.active_label.valid then
-    gui_state.active_label.caption = active_caption
+  local cur_step = (cur > 0) and steps[cur] or nil
+  local cur_trig = cur_step and cur_step.trigger or nil
+  local duration_ticks = (cur_trig and cur_trig.mode == "time") and cur_trig.duration_ticks or nil
+
+  local prev_step = gui_state.last_rendered_step
+  local prev_powered = gui_state.last_rendered_powered
+
+  if prev_step ~= cur and gui_state.active_label and gui_state.active_label.valid then
+    if cur_step then
+      local lbl = cur_step.label
+      if lbl and lbl ~= "" then
+        gui_state.active_label.caption = { "step-sequencer.gui-active-step-labeled", cur, lbl }
+      else
+        gui_state.active_label.caption = { "step-sequencer.gui-active-step", cur }
+      end
+    else
+      gui_state.active_label.caption = ACTIVE_CAPTION_DISABLED
+    end
   end
-  if gui_state.elapsed_label and gui_state.elapsed_label.valid then
-    gui_state.elapsed_label.caption = { "step-sequencer.gui-elapsed", elapsed_str }
+
+  if gui_state.last_elapsed_ticks ~= entry.elapsed_ticks
+    or gui_state.last_duration_ticks ~= duration_ticks
+  then
+    local elapsed_str = time_format.format_elapsed(entry.elapsed_ticks, duration_ticks)
+    if gui_state.last_elapsed_str ~= elapsed_str then
+      gui_state.last_elapsed_str = elapsed_str
+      if gui_state.elapsed_label and gui_state.elapsed_label.valid then
+        local elapsed_caption = gui_state.elapsed_caption
+        if not elapsed_caption then
+          elapsed_caption = { "step-sequencer.gui-elapsed", elapsed_str }
+          gui_state.elapsed_caption = elapsed_caption
+        else
+          elapsed_caption[2] = elapsed_str
+        end
+        gui_state.elapsed_label.caption = elapsed_caption
+      end
+    end
+    gui_state.last_elapsed_ticks = entry.elapsed_ticks
+    gui_state.last_duration_ticks = duration_ticks
   end
 
   -- Refresh live bottom-right signal value overlays on condition slots & output slot
@@ -507,81 +605,42 @@ function M.refresh_live(gui_state, entry)
             val = read_input_signal(entry.entity, cond.right_signal, cond.right_wire or "both")
           end
         end
-        if b.kind == "number" then
-          b.element.number = (val ~= 0) and val or nil
-        else
-          local txt = format_signal_count(val)
-          b.element.caption = (txt ~= "") and ("[color=255,255,255]" .. txt .. "[/color]") or ""
+        if b.last_val ~= val then
+          b.last_val = val
+          if b.kind == "number" then
+            b.element.number = (val ~= 0) and val or nil
+          else
+            set_count_overlay_caption(b.element, val)
+          end
         end
       end
     end
   end
   if gui_state.output_overlay and gui_state.output_overlay.valid then
     local show_out = (cur > 0 and cfg.output_signal ~= nil) and cur or 0
-    local out_txt = format_signal_count(show_out)
-    gui_state.output_overlay.caption = (out_txt ~= "") and ("[color=255,255,255]" .. out_txt .. "[/color]") or ""
+    if gui_state.last_output_val ~= show_out then
+      gui_state.last_output_val = show_out
+      set_count_overlay_caption(gui_state.output_overlay, show_out)
+    end
   end
 
-  local row_frames = gui_state.row_frames
   local row_leds = gui_state.row_leds
-  local row_indices = gui_state.row_indices
-  local row_labels = gui_state.row_labels
-  local row_hold_labels = gui_state.row_hold_labels
-  for i = 1, #row_leds do
-    local rframe = row_frames and row_frames[i]
-    local led = row_leds[i]
-    local idx_lbl = row_indices[i]
-    local step_lbl = row_labels and row_labels[i]
-    local hold_lbl = row_hold_labels and row_hold_labels[i]
-    local step = steps[i]
-    local is_active = (i == cur)
-    if rframe and rframe.valid then
-      local target_style = is_active and "decider_combinator_fulfilled_frame" or "decider_combinator_frame"
-      if rframe.style.name ~= target_style then
-        rframe.style = target_style
-        rframe.style.horizontally_stretchable = true
-        rframe.style.left_padding = 6
-        rframe.style.right_padding = 6
+  if row_leds and (prev_step ~= cur or prev_powered ~= is_powered) then
+    if prev_step == nil then
+      for i = 1, #row_leds do
+        update_step_row(gui_state, steps, i, i == cur, is_powered)
       end
-    end
-    if led and led.valid then
-      led.visible = is_active
-      if is_active then
-        led.sprite = is_powered and "utility/status_working" or "utility/status_yellow"
+    else
+      if prev_step ~= cur and prev_step >= 1 and prev_step <= #row_leds then
+        update_step_row(gui_state, steps, prev_step, false, is_powered)
       end
-    end
-    if idx_lbl and idx_lbl.valid then
-      if is_active then
-        idx_lbl.caption = string.format("[color=28,28,28][font=default-bold]#%d[/font][/color]", i)
-      else
-        idx_lbl.caption = string.format("#%d", i)
-      end
-    end
-    if step_lbl and step_lbl.valid and step then
-      local has_label = step.label and step.label ~= ""
-      if has_label then
-        if is_active then
-          step_lbl.caption = "[color=28,28,28]" .. step.label .. "[/color]"
-        else
-          step_lbl.caption = step.label
-        end
-      else
-        -- Inactive: Wube gui_color.grey (128,128,128); Active (green row): dark charcoal (48,48,48)
-        if is_active then
-          step_lbl.caption = "[color=48,48,48][No label][/color]"
-        else
-          step_lbl.caption = "[color=128,128,128][No label][/color]"
-        end
-      end
-    end
-    if hold_lbl and hold_lbl.valid then
-      if is_active then
-        hold_lbl.style.font_color = { 48, 48, 48 }
-      else
-        hold_lbl.style.font_color = { 1, 1, 1 }
+      if cur >= 1 and cur <= #row_leds then
+        update_step_row(gui_state, steps, cur, true, is_powered)
       end
     end
   end
+  gui_state.last_rendered_step = cur
+  gui_state.last_rendered_powered = is_powered
 end
 
 --- Commits a pending time-value draft only if it parses to a positive number (> 0).
@@ -608,26 +667,26 @@ local function commit_time_draft(entry, gui_state, step_idx, raw_text, unit_idx_
   end
   local unit_idx = unit_idx_override or ((unit_dd and unit_dd.valid) and unit_dd.selected_index or 2)
   local n = tonumber(text)
+  if gui_state and gui_state.pending_time_drafts then
+    gui_state.pending_time_drafts[step_idx] = nil
+  end
   if not n or n ~= n or n <= 0 then
+    local cur_val, cur_unit = time_format.ticks_to_value_unit(step.trigger.duration_ticks)
     if tf and tf.valid then
-      local cur_val = time_format.ticks_to_value_unit(step.trigger.duration_ticks)
       tf.text = tostring(cur_val)
     end
-    if gui_state and gui_state.pending_time_drafts then
-      gui_state.pending_time_drafts[step_idx] = nil
+    if unit_dd and unit_dd.valid then
+      unit_dd.selected_index = cur_unit
     end
     return false
   end
   step.trigger.duration_ticks = time_format.value_unit_to_ticks(n, unit_idx)
-  if gui_state and gui_state.pending_time_drafts then
-    gui_state.pending_time_drafts[step_idx] = nil
-  end
   return true
 end
 
---- Flushes any valid pending time-field drafts for a player before closing or rebuilding.
+--- Flushes any valid pending time-field drafts for a player on explicit close.
 local function flush_pending_time_drafts(gui_state)
-  if not (gui_state and gui_state.pending_time_drafts) then
+  if not (gui_state and gui_state.pending_time_drafts and next(gui_state.pending_time_drafts)) then
     return
   end
   local entry = runtime.get_entry(gui_state.unit_number)
@@ -640,61 +699,51 @@ local function flush_pending_time_drafts(gui_state)
 end
 
 --- Closes the Step Sequencer window (and any right-operand picker) for a player.
+--- Only commits pending time drafts when commit_drafts is not false (explicit player close).
 ---@param player_index integer
-function M.close_for_player(player_index)
-  close_picker_for_player(player_index)
-  close_label_editor_for_player(player_index)
-  if not storage.open_guis then
-    return
-  end
-  local state = storage.open_guis[player_index]
-  if state then
-    flush_pending_time_drafts(state)
-  end
-  storage.open_guis[player_index] = nil
-  if state and state.frame and state.frame.valid then
-    state.frame.destroy()
-  end
+---@param commit_drafts boolean|nil
+function M.close_for_player(player_index, commit_drafts)
   local player = game.get_player(player_index)
-  if player and player.valid then
-    local existing = player.gui.screen[FRAME_NAME]
-    if existing and existing.valid then
-      existing.destroy()
+  close_picker_for_player(player_index, player)
+  close_label_editor_for_player(player_index, player)
+  local state = storage.open_guis and storage.open_guis[player_index]
+  if state then
+    if commit_drafts ~= false then
+      flush_pending_time_drafts(state)
+    end
+    storage.open_guis[player_index] = nil
+    if state.frame and state.frame.valid then
+      state.frame.destroy()
     end
   end
+  destroy_screen_frame(player, FRAME_NAME)
 end
 
 --- Closes any open Step Sequencer windows targeting unit_number.
 ---@param unit_number integer
 function M.close_for_entity(unit_number)
-  if not storage.open_guis then
+  local open_guis = storage.open_guis
+  if not open_guis or not next(open_guis) then
     return
   end
-  local to_close = {}
-  for player_index, state in pairs(storage.open_guis) do
+  local to_close = nil
+  for player_index, state in pairs(open_guis) do
     if state.unit_number == unit_number then
+      to_close = to_close or {}
       to_close[#to_close + 1] = player_index
     end
   end
+  if not to_close then
+    return
+  end
+  table.sort(to_close)
   for i = 1, #to_close do
-    M.close_for_player(to_close[i])
+    M.close_for_player(to_close[i], false)
   end
 end
 
---- Opens the Display Panel–style "Edit label" dialog with a textbox + native icon_selector.
-local function open_label_editor(player, step_idx, current_label)
-  close_picker_for_player(player.index)
-  close_label_editor_for_player(player.index)
-
-  local editor = player.gui.screen.add({
-    type = "frame",
-    name = LABEL_FRAME_NAME,
-    direction = "vertical",
-  })
-  editor.auto_center = true
-  editor.bring_to_front()
-
-  local titlebar = editor.add({ type = "flow", direction = "horizontal" })
+local function add_titlebar(frame, caption, close_action, close_tooltip)
+  local titlebar = frame.add({ type = "flow", direction = "horizontal" })
   titlebar.style.horizontal_spacing = 8
   titlebar.style.vertical_align = "center"
   titlebar.style.bottom_margin = 4
@@ -702,13 +751,13 @@ local function open_label_editor(player, step_idx, current_label)
   titlebar.add({
     type = "label",
     style = "frame_title",
-    caption = { "step-sequencer.gui-edit-label-title" },
+    caption = caption,
     ignored_by_interaction = true,
   })
   local drag = titlebar.add({ type = "empty-widget", style = "draggable_space_header" })
   drag.style.horizontally_stretchable = true
   drag.style.height = 24
-  drag.drag_target = editor
+  drag.drag_target = frame
 
   titlebar.add({
     type = "sprite-button",
@@ -716,14 +765,40 @@ local function open_label_editor(player, step_idx, current_label)
     sprite = "utility/close",
     hovered_sprite = "utility/close_black",
     clicked_sprite = "utility/close_black",
-    tags = { ss_action = "close_label_editor" },
+    tooltip = close_tooltip,
+    tags = { ss_action = close_action },
   })
+end
 
-  local inner_frame = editor.add({
+local function open_modal_dialog(player, frame_name, title_caption, close_action)
+  close_picker_for_player(player.index, player)
+  close_label_editor_for_player(player.index, player)
+
+  local dialog = player.gui.screen.add({
+    type = "frame",
+    name = frame_name,
+    direction = "vertical",
+  })
+  dialog.auto_center = true
+  dialog.bring_to_front()
+
+  add_titlebar(dialog, title_caption, close_action, nil)
+
+  return dialog.add({
     type = "frame",
     style = "inside_shallow_frame_with_padding",
     direction = "vertical",
   })
+end
+
+--- Opens the Display Panel–style "Edit label" dialog with a textbox + native icon_selector.
+local function open_label_editor(player, step_idx, current_label)
+  local inner_frame = open_modal_dialog(
+    player,
+    LABEL_FRAME_NAME,
+    { "step-sequencer.gui-edit-label-title" },
+    "close_label_editor"
+  )
   local row = inner_frame.add({ type = "flow", direction = "horizontal" })
   row.style.vertical_align = "center"
   row.style.horizontal_spacing = 8
@@ -753,47 +828,12 @@ end
 
 --- Opens the compact Wube-style Signal or Constant picker popup for a right operand.
 local function open_right_picker(player, cond, tags)
-  close_picker_for_player(player.index)
-  close_label_editor_for_player(player.index)
-
-  local picker = player.gui.screen.add({
-    type = "frame",
-    name = PICKER_FRAME_NAME,
-    direction = "vertical",
-  })
-  picker.auto_center = true
-  picker.bring_to_front()
-
-  local titlebar = picker.add({ type = "flow", direction = "horizontal" })
-  titlebar.style.horizontal_spacing = 8
-  titlebar.style.vertical_align = "center"
-  titlebar.style.bottom_margin = 4
-
-  titlebar.add({
-    type = "label",
-    style = "frame_title",
-    caption = { "step-sequencer.gui-picker-title" },
-    ignored_by_interaction = true,
-  })
-  local drag = titlebar.add({ type = "empty-widget", style = "draggable_space_header" })
-  drag.style.horizontally_stretchable = true
-  drag.style.height = 24
-  drag.drag_target = picker
-
-  titlebar.add({
-    type = "sprite-button",
-    style = "frame_action_button",
-    sprite = "utility/close",
-    hovered_sprite = "utility/close_black",
-    clicked_sprite = "utility/close_black",
-    tags = { ss_action = "close_picker" },
-  })
-
-  local inner_frame = picker.add({
-    type = "frame",
-    style = "inside_shallow_frame_with_padding",
-    direction = "vertical",
-  })
+  local inner_frame = open_modal_dialog(
+    player,
+    PICKER_FRAME_NAME,
+    { "step-sequencer.gui-picker-title" },
+    "close_picker"
+  )
   local inner = inner_frame.add({ type = "flow", direction = "vertical" })
   inner.style.vertical_spacing = 8
 
@@ -838,7 +878,6 @@ local function open_right_picker(player, cond, tags)
 
   local gui_state = storage.open_guis and storage.open_guis[player.index]
   if gui_state then
-    gui_state.picker_target = { ss_scope = tags.ss_scope, ss_step = tags.ss_step }
     gui_state.picker_tf = const_tf
   end
 end
@@ -854,7 +893,7 @@ function M.open_for_player(player, entry, scroll_step_idx)
 
   local prev = storage.open_guis and storage.open_guis[player.index]
   local prev_location = (prev and prev.frame and prev.frame.valid) and prev.frame.location or nil
-  M.close_for_player(player.index)
+  M.close_for_player(player.index, false)
 
   local cfg = entry.config
   local steps = cfg.steps
@@ -872,35 +911,7 @@ function M.open_for_player(player, entry, scroll_step_idx)
   end
 
   -- 1. Native Wube titlebar
-  local titlebar = frame.add({ type = "flow", direction = "horizontal" })
-  titlebar.style.horizontal_spacing = 8
-  titlebar.style.vertical_align = "center"
-  titlebar.style.bottom_margin = 4
-
-  titlebar.add({
-    type = "label",
-    style = "frame_title",
-    caption = { "entity-name.step-sequencer" },
-    ignored_by_interaction = true,
-  })
-
-  local drag = titlebar.add({
-    type = "empty-widget",
-    style = "draggable_space_header",
-  })
-  drag.style.horizontally_stretchable = true
-  drag.style.height = 24
-  drag.drag_target = frame
-
-  titlebar.add({
-    type = "sprite-button",
-    style = "frame_action_button",
-    sprite = "utility/close",
-    hovered_sprite = "utility/close_black",
-    clicked_sprite = "utility/close_black",
-    tooltip = { "gui.close-instruction" },
-    tags = { ss_action = "close" },
-  })
+  add_titlebar(frame, { "entity-name.step-sequencer" }, "close", { "gui.close-instruction" })
 
   -- 2. Main recessed container (inside_shallow_frame with full-bleed subheader_frame on top)
   local inner_frame = frame.add({
@@ -1098,9 +1109,7 @@ function M.open_for_player(player, entry, scroll_step_idx)
       style = "decider_combinator_frame",
       direction = "horizontal",
     })
-    rframe.style.horizontally_stretchable = true
-    rframe.style.left_padding = 6
-    rframe.style.right_padding = 6
+    style_step_row_frame(rframe)
     row_frames[i] = rframe
 
     local row = rframe.add({ type = "flow", direction = "horizontal" })
@@ -1135,7 +1144,7 @@ function M.open_for_player(player, entry, scroll_step_idx)
 
     local lbl = lbl_holder.add({
       type = "label",
-      caption = (step.label and step.label ~= "") and step.label or "[color=128,128,128][No label][/color]",
+      caption = (step.label and step.label ~= "") and step.label or NO_LABEL_INACTIVE,
     })
     lbl.style.maximal_width = 124
     row_labels[i] = lbl
@@ -1326,6 +1335,7 @@ local function sync_other_viewers(unit_number, exclude_player_index)
       viewers[#viewers + 1] = player_index
     end
   end
+  table.sort(viewers)
   for i = 1, #viewers do
     local player = game.get_player(viewers[i])
     if player and player.valid then
@@ -1352,6 +1362,7 @@ function M.rebuild_for_entity(unit_number, scroll_step_idx)
       viewers[#viewers + 1] = player_index
     end
   end
+  table.sort(viewers)
   for i = 1, #viewers do
     local player = game.get_player(viewers[i])
     if player and player.valid then
@@ -1561,10 +1572,14 @@ function M.on_gui_click(event)
     close_label_editor_for_player(event.player_index)
     return
   elseif action == "picker_constant_confirm" then
-    apply_picker_constant(event.player_index, tags)
+    if elem.type == "button" then
+      apply_picker_constant(event.player_index, tags)
+    end
     return
   elseif action == "label_editor_confirm" then
-    apply_label_editor(event.player_index, tags)
+    if elem.type == "button" then
+      apply_label_editor(event.player_index, tags)
+    end
     return
   end
 
@@ -1786,27 +1801,33 @@ function M.on_gui_checked_state_changed(event)
     return
   end
 
-  if action == "left_red" or action == "left_green" then
-    local red = (action == "left_red") and elem.state or wire_has_red(cond.left_wire)
-    local green = (action == "left_green") and elem.state or wire_has_green(cond.left_wire)
-    cond.left_wire = wires_to_mode(red, green)
-    if not red and not green then
-      M.rebuild_for_entity(entry.entity.unit_number, tags.ss_step)
-    else
-      M.refresh_live(gui_state, entry)
-      sync_other_viewers(entry.entity.unit_number, event.player_index)
-    end
-  elseif action == "right_red" or action == "right_green" then
-    local cur_wire = cond.right_wire or "both"
-    local red = (action == "right_red") and elem.state or wire_has_red(cur_wire)
-    local green = (action == "right_green") and elem.state or wire_has_green(cur_wire)
-    cond.right_wire = wires_to_mode(red, green)
-    if not red and not green then
-      M.rebuild_for_entity(entry.entity.unit_number, tags.ss_step)
-    else
-      M.refresh_live(gui_state, entry)
-      sync_other_viewers(entry.entity.unit_number, event.player_index)
-    end
+  local is_left = action == "left_red" or action == "left_green"
+  local is_right = action == "right_red" or action == "right_green"
+  if not is_left and not is_right then
+    return
+  end
+
+  local cur_wire = is_left and cond.left_wire or (cond.right_wire or "both")
+  local red = wire_has_red(cur_wire)
+  local green = wire_has_green(cur_wire)
+  if action == "left_red" or action == "right_red" then
+    red = elem.state
+  else
+    green = elem.state
+  end
+
+  local mode = wires_to_mode(red, green)
+  if is_left then
+    cond.left_wire = mode
+  else
+    cond.right_wire = mode
+  end
+
+  if not red and not green then
+    M.rebuild_for_entity(entry.entity.unit_number, tags.ss_step)
+  else
+    M.refresh_live(gui_state, entry)
+    sync_other_viewers(entry.entity.unit_number, event.player_index)
   end
 end
 

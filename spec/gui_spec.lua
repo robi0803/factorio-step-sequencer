@@ -61,6 +61,9 @@ describe("scripts.gui", function()
       end
     end
     function raw.force_auto_center() end
+    function raw.bring_to_front() end
+    function raw.focus() end
+    function raw.select_all() end
     function raw.scroll_to_element(el, mode)
       raw.scrolled_to = { element = el, mode = mode }
     end
@@ -151,7 +154,7 @@ describe("scripts.gui", function()
       end,
     }
     _G.prototypes = {
-      item = { ["iron-plate"] = {} },
+      item = { ["iron-plate"] = {}, ["copper-plate"] = {} },
       fluid = {},
       virtual_signal = {
         ["signal-S"] = {},
@@ -337,5 +340,142 @@ describe("scripts.gui", function()
     assert.is_nil(_G.storage.open_guis and _G.storage.open_guis[1])
     assert.are.equal(1, #p1.flying_texts)
     assert.are.same({ "step-sequencer.gui-ghost-notice" }, p1.flying_texts[1].text)
+  end)
+
+  it("turns red and green wire checkboxes off reliably from both-wire mode", function()
+    local runtime = require("scripts.runtime")
+    local gui = require("scripts.gui")
+    local p1 = make_player(1)
+    local entity = make_entity(106)
+    local entry = runtime.register_entity(entity, {
+      schema_version = 1,
+      steps = {
+        {
+          trigger = {
+            mode = "circuit",
+            condition = {
+              left_signal = { type = "item", name = "iron-plate" },
+              left_wire = "both",
+              comparator = ">",
+              right_type = "signal",
+              right_signal = { type = "item", name = "copper-plate" },
+              right_wire = "both",
+            },
+          },
+        },
+      },
+    })
+    gui.open_for_player(p1, entry)
+    local cond = entry.config.steps[1].trigger.condition
+
+    -- Uncheck left red -> green
+    gui.on_gui_checked_state_changed({
+      player_index = 1,
+      element = make_widget({
+        type = "checkbox",
+        state = false,
+        tags = { ss_action = "left_red", ss_scope = "step", ss_step = 1 },
+      }),
+    })
+    assert.are.equal("green", cond.left_wire)
+
+    -- Uncheck left green (last wire) -> falls back to both
+    gui.on_gui_checked_state_changed({
+      player_index = 1,
+      element = make_widget({
+        type = "checkbox",
+        state = false,
+        tags = { ss_action = "left_green", ss_scope = "step", ss_step = 1 },
+      }),
+    })
+    assert.are.equal("both", cond.left_wire)
+
+    -- Uncheck right green -> red
+    gui.on_gui_checked_state_changed({
+      player_index = 1,
+      element = make_widget({
+        type = "checkbox",
+        state = false,
+        tags = { ss_action = "right_green", ss_scope = "step", ss_step = 1 },
+      }),
+    })
+    assert.are.equal("red", cond.right_wire)
+  end)
+
+  it("reverts unit dropdown on invalid draft and avoids committing another player's draft on sync", function()
+    local runtime = require("scripts.runtime")
+    local gui = require("scripts.gui")
+    local p1 = make_player(1)
+    local p2 = make_player(2)
+    local entity = make_entity(107)
+    local entry = runtime.register_entity(entity, {
+      schema_version = 1,
+      steps = { { trigger = { mode = "time", duration_ticks = 300 } } },
+    })
+
+    gui.open_for_player(p1, entry)
+    gui.open_for_player(p2, entry)
+
+    -- Player 2 types an unconfirmed draft of 30s
+    local p2_tf = _G.storage.open_guis[2].row_time_tfs[1]
+    p2_tf.text = "30"
+    gui.on_gui_text_changed({ player_index = 2, element = p2_tf })
+
+    -- Player 1 confirms 10s -> syncs Player 2 without committing Player 2's draft
+    local p1_tf = _G.storage.open_guis[1].row_time_tfs[1]
+    p1_tf.text = "10"
+    gui.on_gui_confirmed({ player_index = 1, element = p1_tf })
+    assert.are.equal(600, entry.config.steps[1].trigger.duration_ticks)
+
+    -- Player 1 clears field to "" and switches unit dropdown to minutes (3): both text and unit revert
+    p1_tf = _G.storage.open_guis[1].row_time_tfs[1]
+    local p1_dd = _G.storage.open_guis[1].row_time_units[1]
+    p1_tf.text = ""
+    gui.on_gui_text_changed({ player_index = 1, element = p1_tf })
+    p1_dd.selected_index = 3
+    gui.on_gui_selection_state_changed({ player_index = 1, element = p1_dd })
+    assert.are.equal(600, entry.config.steps[1].trigger.duration_ticks)
+    assert.are.equal("10", p1_tf.text)
+    assert.are.equal(2, p1_dd.selected_index)
+  end)
+
+  it("ignores on_gui_click on popup textfields so cursor placement does not confirm the dialog", function()
+    local runtime = require("scripts.runtime")
+    local gui = require("scripts.gui")
+    local p1 = make_player(1)
+    local entity = make_entity(108)
+    local entry = runtime.register_entity(entity, {
+      schema_version = 1,
+      steps = { { label = "Old" } },
+    })
+    gui.open_for_player(p1, entry)
+
+    -- Open label editor
+    gui.on_gui_click({
+      player_index = 1,
+      element = make_widget({
+        type = "sprite-button",
+        tags = { ss_action = "open_label_editor", ss_step = 1 },
+      }),
+    })
+    local tf = _G.storage.open_guis[1].label_tf
+    assert.is_not_nil(tf)
+    tf.text = "Clicked"
+
+    -- Clicking the textfield itself must NOT confirm or close the editor
+    gui.on_gui_click({ player_index = 1, element = tf })
+    assert.are.equal("Old", entry.config.steps[1].label)
+    assert.is_not_nil(_G.storage.open_guis[1].label_tf)
+
+    -- Clicking the confirm button applies the label and closes the editor
+    gui.on_gui_click({
+      player_index = 1,
+      element = make_widget({
+        type = "button",
+        tags = { ss_action = "label_editor_confirm", ss_step = 1 },
+      }),
+    })
+    assert.are.equal("Clicked", entry.config.steps[1].label)
+    assert.is_nil(_G.storage.open_guis[1].label_tf)
   end)
 end)
