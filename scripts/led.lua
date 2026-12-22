@@ -2,6 +2,7 @@ local M = {}
 
 local STATUS_NO_POWER = defines.entity_status.no_power
 local STATUS_LOW_POWER = defines.entity_status.low_power
+local STATUS_FROZEN = defines.entity_status.frozen
 local DIR_NORTH = defines.direction.north
 local DIR_EAST = defines.direction.east
 local DIR_SOUTH = defines.direction.south
@@ -81,7 +82,8 @@ end
 --- Updates the 4+4 side LED and pixel display overlay only when step, power, or direction changes.
 ---@param entry table
 ---@param force boolean|nil
-function M.sync(entry, force)
+---@param is_powered boolean|nil
+function M.sync(entry, force, is_powered)
   if not entry then
     return
   end
@@ -91,8 +93,18 @@ function M.sync(entry, force)
     return
   end
 
-  local status = entity.status
-  local is_powered = status ~= STATUS_NO_POWER and status ~= STATUS_LOW_POWER
+  if is_powered == nil then
+    local status = entity.status
+    if status == STATUS_NO_POWER or status == STATUS_FROZEN then
+      is_powered = false
+    elseif status == STATUS_LOW_POWER and entity.is_connected_to_electric_network
+      and not entity.is_connected_to_electric_network()
+    then
+      is_powered = false
+    else
+      is_powered = true
+    end
+  end
   local step = entry.current_step or 0
   local dir = entity.direction
 

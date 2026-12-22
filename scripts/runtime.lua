@@ -12,6 +12,7 @@ local WIRE_IN_RED = defines.wire_connector_id.combinator_input_red
 local WIRE_IN_GREEN = defines.wire_connector_id.combinator_input_green
 local STATUS_NO_POWER = defines.entity_status.no_power
 local STATUS_LOW_POWER = defines.entity_status.low_power
+local STATUS_FROZEN = defines.entity_status.frozen
 
 -- Optional hooks registered by GUI module (Milestone 4).
 M.on_entity_unregistered = nil
@@ -30,7 +31,24 @@ local function read_signal(sig, wire)
   end
 end
 
---- Validates a Factorio 2.0/2.1 SignalID against loaded prototypes (strips removed-mod signals).
+--- Returns true if the sequencer has usable power and is not frozen (brownouts keep running;
+--- disconnected residual-energy low_power, dead-grid no_power, and Aquilo frozen pause).
+---@param entity LuaEntity
+---@return boolean
+function M.is_entity_powered(entity)
+  local status = entity.status
+  if status == STATUS_NO_POWER or status == STATUS_FROZEN then
+    return false
+  end
+  if status == STATUS_LOW_POWER and entity.is_connected_to_electric_network
+    and not entity.is_connected_to_electric_network()
+  then
+    return false
+  end
+  return true
+end
+
+--- Validates a Factorio 2.0/2.1 SignalID against loaded prototypes (strips removed-mod and special signals).
 ---@param sig table
 ---@return boolean
 function M.is_valid_signal(sig)
@@ -48,7 +66,8 @@ function M.is_valid_signal(sig)
   elseif sig_type == "fluid" then
     return prototypes.fluid[sig.name] ~= nil
   elseif sig_type == "virtual" then
-    return prototypes.virtual_signal[sig.name] ~= nil
+    local proto = prototypes.virtual_signal[sig.name]
+    return proto ~= nil and not proto.special
   elseif sig_type == "entity" then
     return prototypes.entity[sig.name] ~= nil
   elseif sig_type == "recipe" then
@@ -69,6 +88,18 @@ function M.ensure_storage()
   storage.buckets = storage.buckets or buckets_lib.new()
   storage.open_guis = storage.open_guis or {}
   storage.destroy_registrations = storage.destroy_registrations or {}
+  storage.pending_death_configs = storage.pending_death_configs or {}
+  storage.pos_index = storage.pos_index or {}
+end
+
+local function make_pos_key(entity)
+  local pos = entity.position
+  if not pos then
+    return nil
+  end
+  local surf = entity.surface_index or (entity.surface and entity.surface.index) or 1
+  local force = entity.force_index or (entity.force and entity.force.index) or 1
+  return tostring(surf) .. ":" .. tostring(force) .. ":" .. tostring(pos.x) .. ":" .. tostring(pos.y)
 end
 
 --- Writes the arithmetic-combinator shell output only when dirty or forced.
@@ -108,7 +139,7 @@ function M.sync_output(entry, force)
     }
   end
   entry.last_emitted_step = entry.current_step
-  led.sync(entry, force)
+  led.sync(entry, force, M.is_entity_powered(entity))
 end
 
 --- Returns the runtime entry for a unit_number, if registered.
@@ -147,11 +178,47 @@ function M.unregister_unit_number(unit_number)
     if storage.buckets then
       buckets_lib.remove(storage.buckets, unit_number, interval)
     end
+    if entry.pos_key and storage.pos_index and storage.pos_index[entry.pos_key] == unit_number then
+      storage.pos_index[entry.pos_key] = nil
+    end
     led.destroy(entry)
     storage.sequencers[unit_number] = nil
   end
   if M.on_entity_unregistered then
     M.on_entity_unregistered(unit_number)
+  end
+end
+
+--- Applies a new config to an existing tracked sequencer (paste, blueprint-over, migration).
+---@param entry table
+---@param raw_config table|nil
+---@param preserve_runtime boolean|nil
+function M.apply_config(entry, raw_config, preserve_runtime)
+  if not (entry and entry.entity and entry.entity.valid) then
+    return
+  end
+  local old_interval = (entry.config and entry.config.scan_interval) or 1
+  local clean = config_lib.migrate_and_sanitize_config(raw_config, M.is_valid_signal)
+  entry.config = clean
+  buckets_lib.move(storage.buckets, entry.entity.unit_number, old_interval, clean.scan_interval)
+
+  local count = #clean.steps
+  if preserve_runtime then
+    if count == 0 then
+      entry.current_step = 0
+      entry.elapsed_ticks = 0
+    elseif entry.current_step > count then
+      entry.current_step = 1
+      entry.elapsed_ticks = 0
+    end
+  else
+    entry.current_step = (count > 0) and 1 or 0
+    entry.elapsed_ticks = 0
+  end
+
+  M.sync_output(entry, true)
+  if M.on_entity_config_pasted then
+    M.on_entity_config_pasted(entry.entity.unit_number)
   end
 end
 
@@ -188,6 +255,7 @@ function M.register_entity(entity, raw_config, runtime_override)
     end
   end
 
+  local pos_key = make_pos_key(entity)
   local entry = {
     entity = entity,
     control = control,
@@ -196,9 +264,13 @@ function M.register_entity(entity, raw_config, runtime_override)
     elapsed_ticks = elapsed_ticks,
     last_emitted_step = nil,
     led_render_id = nil,
+    pos_key = pos_key,
   }
 
   storage.sequencers[unit_number] = entry
+  if pos_key then
+    storage.pos_index[pos_key] = unit_number
+  end
   buckets_lib.add(storage.buckets, unit_number, cfg.scan_interval)
 
   local reg_num = script.register_on_object_destroyed(entity)
@@ -228,13 +300,12 @@ function M.on_tick(event)
         M.unregister_unit_number(unit_number)
       else
         active_entity = entry.entity
-        local status = active_entity.status
-        local is_powered = status ~= STATUS_NO_POWER and status ~= STATUS_LOW_POWER
+        local is_powered = M.is_entity_powered(active_entity)
         local changed = evaluator.evaluate_tick(entry, is_powered, read_signal)
         if changed then
           M.sync_output(entry, false)
         elseif entry.last_visual_powered ~= is_powered then
-          led.sync(entry, false)
+          led.sync(entry, false, is_powered)
         end
       end
     end
@@ -258,9 +329,82 @@ function M.on_built(event)
   if not (entity and entity.valid and entity.name == ENTITY_NAME) then
     return
   end
+  M.ensure_storage()
   local tags = event.tags
   local raw_cfg = tags and tags.step_sequencer or nil
-  M.register_entity(entity, raw_cfg, nil)
+  local runtime_override = nil
+
+  -- Fast-replace / quality upgrade recovery: engine invalidates the previous entity at the exact same
+  -- (surface, force, position) before raising on_built without tags. Recover config & live step state.
+  if raw_cfg == nil then
+    local pos_key = make_pos_key(entity)
+    local prev_unit = pos_key and storage.pos_index[pos_key]
+    if prev_unit and prev_unit ~= entity.unit_number then
+      local prev_entry = storage.sequencers[prev_unit]
+      if prev_entry and (not prev_entry.entity or not prev_entry.entity.valid) then
+        raw_cfg = prev_entry.config
+        runtime_override = {
+          current_step = prev_entry.current_step,
+          elapsed_ticks = prev_entry.elapsed_ticks,
+        }
+        M.unregister_unit_number(prev_unit)
+      end
+    end
+  end
+
+  M.register_entity(entity, raw_cfg, runtime_override)
+end
+
+function M.on_entity_died(event)
+  local entity = event.entity
+  if not (entity and entity.valid and entity.name == ENTITY_NAME) then
+    return
+  end
+  M.ensure_storage()
+  local unit_number = entity.unit_number
+  local entry = storage.sequencers[unit_number]
+  if entry then
+    storage.pending_death_configs[unit_number] = config_lib.serialize_for_blueprint(entry.config, M.is_valid_signal)
+  end
+  M.unregister_unit_number(unit_number)
+end
+
+function M.on_post_entity_died(event)
+  if not storage.pending_death_configs then
+    return
+  end
+  local unit_number = event.unit_number
+  local cfg = unit_number and storage.pending_death_configs[unit_number]
+  if not cfg then
+    return
+  end
+  storage.pending_death_configs[unit_number] = nil
+  local ghost = event.ghost
+  if ghost and ghost.valid then
+    local tags = ghost.tags or {}
+    tags.step_sequencer = cfg
+    ghost.tags = tags
+  end
+end
+
+function M.on_blueprint_settings_pasted(event)
+  local entity = event.entity
+  if not (entity and entity.valid and entity.name == ENTITY_NAME) then
+    return
+  end
+  local entry = M.get_entry(entity.unit_number)
+  if not entry then
+    local raw_cfg = event.tags and event.tags.step_sequencer or nil
+    M.register_entity(entity, raw_cfg, nil)
+    return
+  end
+  local raw_cfg = event.tags and event.tags.step_sequencer or nil
+  if raw_cfg then
+    M.apply_config(entry, raw_cfg, false)
+  else
+    -- Engine may have overwritten shell arithmetic parameters; restore live sequencer output & orientation.
+    M.sync_output(entry, true)
+  end
 end
 
 function M.on_destroyed(event)
@@ -346,6 +490,14 @@ function M.on_entity_settings_pasted(event)
   elseif src.type == "entity-ghost" and src.ghost_name == ENTITY_NAME then
     raw_cfg = src.tags and src.tags.step_sequencer or nil
   else
+    -- Source is another arithmetic-combinator type (e.g. vanilla arithmetic combinator): engine overwrote
+    -- our shell's arithmetic parameters, so force-restore our live sequencer output immediately!
+    if dst.name == ENTITY_NAME then
+      local dst_entry = M.get_entry(dst.unit_number)
+      if dst_entry then
+        M.sync_output(dst_entry, true)
+      end
+    end
     return
   end
 
@@ -357,15 +509,7 @@ function M.on_entity_settings_pasted(event)
       M.register_entity(dst, serialized, nil)
       return
     end
-    local old_interval = dst_entry.config.scan_interval or 1
-    dst_entry.config = serialized
-    buckets_lib.move(storage.buckets, dst.unit_number, old_interval, serialized.scan_interval)
-    dst_entry.current_step = (#serialized.steps > 0) and 1 or 0
-    dst_entry.elapsed_ticks = 0
-    M.sync_output(dst_entry, true)
-    if M.on_entity_config_pasted then
-      M.on_entity_config_pasted(dst.unit_number)
-    end
+    M.apply_config(dst_entry, serialized, false)
   elseif dst.type == "entity-ghost" and dst.ghost_name == ENTITY_NAME then
     local tags = dst.tags or {}
     tags.step_sequencer = serialized
@@ -415,6 +559,11 @@ function M.on_configuration_changed()
     if not (entry.entity and entry.entity.valid) then
       to_remove[#to_remove + 1] = unit_number
     else
+      local pos_key = make_pos_key(entry.entity)
+      entry.pos_key = pos_key
+      if pos_key then
+        storage.pos_index[pos_key] = unit_number
+      end
       entry.config = config_lib.migrate_and_sanitize_config(entry.config, M.is_valid_signal)
       local count = #entry.config.steps
       if count == 0 then

@@ -7,6 +7,7 @@
   "description": "Adds a hardware-inspired Step Sequencer combinator that tracks up to 32 ordered stages over Red/Green circuit wires and outputs the active step index.",
   "factorio_version": "2.1",
   "dependencies": [
-    "base >= 2.1"
+    "base >= 2.1",
+    "? space-age"
   ]
 }

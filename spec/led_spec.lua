@@ -49,7 +49,7 @@ describe("scripts.led", function()
     created_objects = {}
 
     _G.defines = {
-      entity_status = { working = 1, no_power = 2, low_power = 14 },
+      entity_status = { working = 1, no_power = 2, low_power = 14, frozen = 29 },
       direction = { north = 0, east = 4, south = 8, west = 12 },
     }
     _G.rendering = {
@@ -130,8 +130,9 @@ describe("scripts.led", function()
     assert.is_nil(entry.led_render_id)
     assert.are.equal("step-sequencer-screen-0", entry.screen_render_id.sprite)
 
-    -- Unpowered state (no_power or residual low_power): both screen and LED dark
+    -- Unpowered state (disconnected low_power): both screen and LED dark
     entity.status = _G.defines.entity_status.low_power
+    entity.is_connected_to_electric_network = function() return false end
     led.sync(entry, false)
     assert.is_nil(entry.led_render_id)
     assert.is_nil(entry.screen_render_id)

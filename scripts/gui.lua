@@ -10,8 +10,6 @@ local PICKER_FRAME_NAME = "step_sequencer_right_picker"
 local LABEL_FRAME_NAME = "step_sequencer_label_editor"
 local ENTITY_NAME = "step-sequencer"
 
-local STATUS_NO_POWER = defines.entity_status.no_power
-local STATUS_LOW_POWER = defines.entity_status.low_power
 local WIRE_IN_RED = defines.wire_connector_id.combinator_input_red
 local WIRE_IN_GREEN = defines.wire_connector_id.combinator_input_green
 local WIRE_OUT_RED = defines.wire_connector_id.combinator_output_red
@@ -385,8 +383,7 @@ function M.refresh_live(gui_state, entry)
     return
   end
 
-  local status = entry.entity.status
-  local is_powered = status ~= STATUS_NO_POWER and status ~= STATUS_LOW_POWER
+  local is_powered = runtime.is_entity_powered(entry.entity)
   local cur = entry.current_step
   local cfg = entry.config
   local steps = cfg.steps
@@ -1495,18 +1492,32 @@ function M.on_gui_elem_changed(event)
   end
 
   if action == "output_signal" then
-    entry.config.output_signal = elem.elem_value
+    local val = elem.elem_value
+    if val ~= nil and not runtime.is_valid_signal(val) then
+      elem.elem_value = entry.config.output_signal
+      return
+    end
+    entry.config.output_signal = val
     runtime.sync_output(entry, true)
     M.refresh_live(gui_state, entry)
   elseif action == "left_signal" then
     local cond = get_target_condition(entry, tags)
-    if cond and elem.elem_value then
-      cond.left_signal = elem.elem_value
-      M.refresh_live(gui_state, entry)
+    if cond then
+      local val = elem.elem_value
+      if val and runtime.is_valid_signal(val) then
+        cond.left_signal = val
+        M.refresh_live(gui_state, entry)
+      else
+        elem.elem_value = cond.left_signal
+      end
     end
   elseif action == "picker_signal" then
     local cond = get_target_condition(entry, tags)
     if cond and elem.elem_value then
+      if not runtime.is_valid_signal(elem.elem_value) then
+        elem.elem_value = nil
+        return
+      end
       cond.right_type = "signal"
       cond.right_signal = elem.elem_value
       cond.right_wire = cond.right_wire or "both"

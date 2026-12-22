@@ -118,6 +118,12 @@ describe("scripts.lib.config", function()
       assert.is_nil(clean.steps[2].trigger)
     end)
 
+    it("rejects special virtual signals (each, anything, everything)", function()
+      for _, name in ipairs({ "signal-each", "signal-anything", "signal-everything" }) do
+        assert.is_nil(config.sanitize_signal({ type = "virtual", name = name }))
+      end
+    end)
+
     it("enforces max 32 steps, 64-char labels, and valid intervals", function()
       local steps = {}
       for i = 1, 40 do

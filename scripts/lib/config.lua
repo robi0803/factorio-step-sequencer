@@ -26,6 +26,11 @@ local VALID_SIGNAL_TYPES = {
   ["asteroid-chunk"] = true,
   quality = true,
 }
+local SPECIAL_VIRTUAL_SIGNALS = {
+  ["signal-each"] = true,
+  ["signal-anything"] = true,
+  ["signal-everything"] = true,
+}
 
 local INT32_MIN = -2147483648
 local INT32_MAX = 2147483647
@@ -85,6 +90,9 @@ function M.sanitize_signal(sig, is_valid_signal)
   end
   local sig_type = sig.type or "item"
   if type(sig_type) ~= "string" or not VALID_SIGNAL_TYPES[sig_type] then
+    return nil
+  end
+  if sig_type == "virtual" and SPECIAL_VIRTUAL_SIGNALS[sig.name] then
     return nil
   end
   local out = {

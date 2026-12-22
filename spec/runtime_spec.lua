@@ -46,11 +46,19 @@ describe("scripts.runtime", function()
       unit_number = unit_number,
       direction = opts.direction or _G.defines.direction.north,
       status = opts.status or _G.defines.entity_status.working,
+      connected = (opts.connected ~= nil) and opts.connected or true,
       surface = "nauvis",
+      surface_index = opts.surface_index or 1,
+      force_index = opts.force_index or 1,
+      position = opts.position or { x = unit_number, y = 0 },
       tags = opts.tags,
       signal_reads = 0,
       last_read_args = nil,
     }
+
+    function entity.is_connected_to_electric_network()
+      return entity.connected
+    end
 
     function entity.get_or_create_control_behavior()
       return control_proxy
@@ -102,6 +110,7 @@ describe("scripts.runtime", function()
         working = 1,
         no_power = 2,
         low_power = 14,
+        frozen = 29,
       },
       direction = {
         north = 0,
@@ -125,7 +134,14 @@ describe("scripts.runtime", function()
     _G.prototypes = {
       item = { ["iron-plate"] = {}, ["copper-plate"] = {} },
       fluid = { ["water"] = {} },
-      virtual_signal = { ["signal-S"] = {}, ["signal-A"] = {}, ["signal-R"] = {} },
+      virtual_signal = {
+        ["signal-S"] = {},
+        ["signal-A"] = {},
+        ["signal-R"] = {},
+        ["signal-each"] = { special = true },
+        ["signal-anything"] = { special = true },
+        ["signal-everything"] = { special = true },
+      },
       entity = { ["stone-furnace"] = {} },
       recipe = { ["iron-gear-wheel"] = {} },
       space_location = { ["nauvis"] = {} },
@@ -168,6 +184,9 @@ describe("scripts.runtime", function()
 
       assert.is_false(runtime.is_valid_signal({ type = "item", name = "removed-mod-item" }))
       assert.is_false(runtime.is_valid_signal({ type = "item", name = "iron-plate", quality = "mythic" }))
+      assert.is_false(runtime.is_valid_signal({ type = "virtual", name = "signal-each" }))
+      assert.is_false(runtime.is_valid_signal({ type = "virtual", name = "signal-anything" }))
+      assert.is_false(runtime.is_valid_signal({ type = "virtual", name = "signal-everything" }))
       assert.is_false(runtime.is_valid_signal({ type = "unknown", name = "iron-plate" }))
       assert.is_false(runtime.is_valid_signal(nil))
     end)
@@ -212,13 +231,23 @@ describe("scripts.runtime", function()
       assert.are.equal(1, entry.elapsed_ticks)
       assert.are.equal(1, control.param_writes)
 
-      -- Power loss (including Factorio 2.x disconnected residual-energy low_power): freezes elapsed_ticks & LEDs
+      -- Mild brownout (low_power while still connected to electric network): keeps running!
       entity.status = _G.defines.entity_status.low_power
+      entity.connected = true
+      assert.is_true(runtime.is_entity_powered(entity))
+
+      -- Disconnected pole (low_power + connected=false): freezes elapsed_ticks & turns off LEDs
+      entity.connected = false
       runtime.on_tick({ tick = 2 })
       assert.are.equal(1, entry.elapsed_ticks)
       assert.is_nil(entry.led_render_id)
       assert.is_nil(entry.screen_render_id)
       assert.are.equal(1, control.param_writes)
+
+      -- Aquilo frozen status also pauses cleanly
+      entity.status = _G.defines.entity_status.frozen
+      entity.connected = true
+      assert.is_false(runtime.is_entity_powered(entity))
 
       -- Power restored: tick 3 advances 1 -> 2, writes control.parameters once
       entity.status = _G.defines.entity_status.working
@@ -401,6 +430,75 @@ describe("scripts.runtime", function()
       assert.are.equal(51, unregistered_id)
       assert.is_false(led_obj.valid)
       assert.is_false(screen_obj.valid)
+    end)
+
+    it("preserves config on death ghost, vanilla arithmetic paste, blueprint-over, and quality upgrade", function()
+      local runtime = require("scripts.runtime")
+
+      -- 1. Death -> on_post_entity_died stamps tags onto death ghost
+      local doomed = make_mock_entity(71, { position = { x = 10, y = 10 } })
+      runtime.register_entity(doomed, {
+        schema_version = 1,
+        end_behavior = "halt",
+        steps = { { label = "Survive" } },
+      })
+      runtime.on_entity_died({ entity = doomed })
+      assert.is_nil(runtime.get_entry(71))
+      local death_ghost = make_mock_entity(72, {
+        name = "entity-ghost",
+        type = "entity-ghost",
+        ghost_name = "step-sequencer",
+      })
+      runtime.on_post_entity_died({ unit_number = 71, ghost = death_ghost })
+      assert.is_not_nil(death_ghost.tags)
+      assert.are.equal("Survive", death_ghost.tags.step_sequencer.steps[1].label)
+
+      -- 2. Vanilla arithmetic-combinator paste forces shell output restore
+      local van = make_mock_entity(73, { name = "arithmetic-combinator" })
+      local dst, dst_ctrl = make_mock_entity(74)
+      runtime.register_entity(dst, {
+        schema_version = 1,
+        output_signal = { type = "virtual", name = "signal-S" },
+        steps = { { label = "A" } },
+      })
+      local writes_before = dst_ctrl.param_writes
+      runtime.on_entity_settings_pasted({ source = van, destination = dst })
+      assert.are.equal(writes_before + 1, dst_ctrl.param_writes)
+      assert.are.equal("signal-S", dst_ctrl.parameters.output_signal.name)
+
+      -- 3. Blueprint stamped over live sequencer applies new tags & syncs output
+      runtime.on_blueprint_settings_pasted({
+        entity = dst,
+        tags = {
+          step_sequencer = {
+            schema_version = 1,
+            end_behavior = "halt",
+            scan_interval = 15,
+            steps = { { label = "BP1" }, { label = "BP2" } },
+          },
+        },
+      })
+      local dst_entry = runtime.get_entry(74)
+      assert.are.equal("BP2", dst_entry.config.steps[2].label)
+      assert.are.equal(15, dst_entry.config.scan_interval)
+
+      -- 4. Quality fast-replace upgrade recovers config + live current_step/elapsed_ticks
+      local old_q = make_mock_entity(75, { position = { x = 20, y = 20 } })
+      local old_entry = runtime.register_entity(old_q, {
+        schema_version = 1,
+        steps = { { label = "Q1" }, { label = "Q2" } },
+      })
+      old_entry.current_step = 2
+      old_entry.elapsed_ticks = 42
+      old_q.valid = false
+
+      local new_q = make_mock_entity(76, { position = { x = 20, y = 20 } })
+      runtime.on_built({ entity = new_q })
+      local new_entry = runtime.get_entry(76)
+      assert.is_nil(runtime.get_entry(75))
+      assert.are.equal("Q2", new_entry.config.steps[2].label)
+      assert.are.equal(2, new_entry.current_step)
+      assert.are.equal(42, new_entry.elapsed_ticks)
     end)
   end)
 
