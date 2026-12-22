@@ -1405,18 +1405,20 @@ function M.on_tick(event)
   end
 
   if stale then
+    table.sort(stale)
     for i = 1, #stale do
-      M.close_for_player(stale[i])
+      M.close_for_player(stale[i], false)
     end
   end
   if rebuild then
+    table.sort(rebuild, function(a, b) return a.player_index < b.player_index end)
     for i = 1, #rebuild do
       local item = rebuild[i]
       local player = game.get_player(item.player_index)
       if player and player.valid then
         M.open_for_player(player, item.entry)
       else
-        M.close_for_player(item.player_index)
+        M.close_for_player(item.player_index, false)
       end
     end
   end
@@ -1429,7 +1431,7 @@ local function get_bound_entry(player_index)
   end
   local entry = runtime.get_entry(gui_state.unit_number)
   if not (entry and entry.entity and entry.entity.valid) then
-    M.close_for_player(player_index)
+    M.close_for_player(player_index, false)
     return nil, nil
   end
   return entry, gui_state
@@ -1471,7 +1473,7 @@ local function apply_picker_constant(player_index, tags)
     cond.right_wire = nil
   end
   close_picker_for_player(player_index)
-  M.rebuild_for_entity(entry.entity.unit_number)
+  M.rebuild_for_entity(entry.entity.unit_number, tags.ss_step)
 end
 
 local function apply_label_editor(player_index, tags)
@@ -1488,7 +1490,7 @@ local function apply_label_editor(player_index, tags)
     step.label = (text ~= "") and text or nil
   end
   close_label_editor_for_player(player_index)
-  M.rebuild_for_entity(entry.entity.unit_number)
+  M.rebuild_for_entity(entry.entity.unit_number, tags.ss_step)
 end
 
 function M.on_gui_opened(event)
