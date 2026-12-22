@@ -52,4 +52,18 @@ describe("scripts.lib.buckets", function()
     local b = buckets.rebuild(sequencers)
     assert.are.same({ 10, 20, 30 }, buckets.get_active_list(b, 1, 0))
   end)
+
+  it("uses the same fallback slot for add, remove, and move on unsupported intervals", function()
+    local b = buckets.new()
+    buckets.add(b, 42, 7)
+    assert.are.same({ 42 }, buckets.get_active_list(b, 1, 0))
+
+    buckets.remove(b, 42, 7)
+    assert.are.same({}, buckets.get_active_list(b, 1, 0))
+
+    buckets.add(b, 42, 7)
+    buckets.move(b, 42, 7, 5)
+    assert.are.same({}, buckets.get_active_list(b, 1, 0))
+    assert.are.same({ 42 }, buckets.get_active_list(b, 5, 3))
+  end)
 end)

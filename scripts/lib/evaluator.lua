@@ -13,7 +13,7 @@ local COMPARATORS = {
 ---@param cond table
 ---@param read_signal fun(signal: table, wire: string): integer
 ---@return boolean
-function M.evaluate_condition(cond, read_signal)
+local function evaluate_condition(cond, read_signal)
   if not (cond and cond.left_signal) then
     return false
   end
@@ -33,12 +33,13 @@ function M.evaluate_condition(cond, read_signal)
   end
   return cmp(left, right)
 end
+M.evaluate_condition = evaluate_condition
 
 --- Computes the next linear step index when current_step completes.
 ---@param cfg table
 ---@param current_step integer
 ---@return integer
-function M.compute_next_step(cfg, current_step)
+local function compute_next_step(cfg, current_step)
   local count = #cfg.steps
   if count == 0 then
     return 0
@@ -51,6 +52,7 @@ function M.compute_next_step(cfg, current_step)
   end
   return 1
 end
+M.compute_next_step = compute_next_step
 
 --- Executes one scan tick following the strict priority chain in docs/architecture.md.
 --- Guarantees at most one transition per scan tick.
@@ -76,7 +78,7 @@ function M.evaluate_tick(state, is_powered, read_signal)
 
   -- 2. Priority 1: Global Reset (preempts active and halted states)
   local reset_cond = cfg.reset_condition
-  if reset_cond and M.evaluate_condition(reset_cond, read_signal) then
+  if reset_cond and evaluate_condition(reset_cond, read_signal) then
     local changed = state.current_step ~= 1
     state.current_step = 1
     state.elapsed_ticks = 0
@@ -105,28 +107,24 @@ function M.evaluate_tick(state, is_powered, read_signal)
   end
 
   if trigger.mode == "circuit" then
-    if M.evaluate_condition(trigger.condition, read_signal) then
-      local target = M.compute_next_step(cfg, cur)
-      local changed = target ~= cur
-      state.current_step = target
-      state.elapsed_ticks = 0
-      return changed
+    if not evaluate_condition(trigger.condition, read_signal) then
+      state.elapsed_ticks = state.elapsed_ticks + scan_interval
+      return false
     end
-    state.elapsed_ticks = state.elapsed_ticks + scan_interval
-    return false
   elseif trigger.mode == "time" then
-    state.elapsed_ticks = state.elapsed_ticks + scan_interval
-    if state.elapsed_ticks >= trigger.duration_ticks then
-      local target = M.compute_next_step(cfg, cur)
-      local changed = target ~= cur
-      state.current_step = target
-      state.elapsed_ticks = 0
-      return changed
+    local elapsed = state.elapsed_ticks + scan_interval
+    if elapsed < trigger.duration_ticks then
+      state.elapsed_ticks = elapsed
+      return false
     end
+  else
     return false
   end
 
-  return false
+  local target = compute_next_step(cfg, cur)
+  state.current_step = target
+  state.elapsed_ticks = 0
+  return target ~= cur
 end
 
 --- Manual Reset commissioning action: jumps to step 1 (or 0 if empty), elapsed_ticks = 0.
@@ -144,19 +142,7 @@ end
 ---@param state table
 ---@return boolean step_changed
 function M.manual_advance(state)
-  local count = #state.config.steps
-  if count == 0 then
-    local changed = state.current_step ~= 0
-    state.current_step = 0
-    state.elapsed_ticks = 0
-    return changed
-  end
-  local target
-  if state.current_step == 0 then
-    target = 1
-  else
-    target = M.compute_next_step(state.config, state.current_step)
-  end
+  local target = compute_next_step(state.config, state.current_step)
   local changed = state.current_step ~= target
   state.current_step = target
   state.elapsed_ticks = 0

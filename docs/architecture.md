@@ -35,7 +35,7 @@ Optional fields (`label`, `trigger`, `reset_condition`) are omitted when `nil` t
 ---@class StepTrigger
 ---@field mode "circuit"|"time"
 ---@field condition CircuitCondition|nil    -- Present when mode == "circuit"
----@field duration_ticks integer|nil        -- >= 1; present when mode == "time"
+---@field duration_ticks integer|nil        -- 1..2147483647 (int32 max); present when mode == "time"
 
 ---@class CircuitCondition
 ---@field left_signal SignalID              -- Quality-aware Factorio 2.0 SignalID
@@ -118,7 +118,7 @@ On each active scan tick for a sequencer, execute strictly in order:
 - **Cloning (`on_entity_cloned`):** Deep-copy both `config` and runtime state (`current_step`, `elapsed_ticks`), register the new `unit_number`, and sync output/LED.
 - **Schema Migration & Sanitization (`migrate_and_sanitize_config(cfg, is_valid_signal)`):**
   - Single defensive function invoked from both `on_configuration_changed` and blueprint/paste deserialization.
-  - Upgrades older `schema_version` payloads to `1`, clamps `scan_interval`, truncates `label` to 32 chars, caps steps at `32`, and strips invalid or special virtual `SignalID`s (`signal-each`, `signal-anything`, `signal-everything`, or removed-mod signals) without crashing.
+  - Upgrades older `schema_version` payloads to `1`, clamps `scan_interval` and `duration_ticks` (`1..2147483647`), UTF-8-safely truncates `label` to 32 chars, caps steps at `32` (deterministically handling sparse arrays), and strips invalid or special virtual `SignalID`s (`signal-each`, `signal-anything`, `signal-everything`, or removed-mod signals) without crashing.
 
 ## 6. Module Layout & Pure-Lua Test Boundary
 

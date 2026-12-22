@@ -4,7 +4,10 @@ M.SCHEMA_VERSION = 1
 M.MAX_STEPS = 32
 M.MAX_LABEL_LENGTH = 32
 M.INTERVAL_LIST = { 1, 5, 15, 30, 60 }
-M.ALLOWED_INTERVALS = { [1] = true, [5] = true, [15] = true, [30] = true, [60] = true }
+M.ALLOWED_INTERVALS = {}
+for i = 1, #M.INTERVAL_LIST do
+  M.ALLOWED_INTERVALS[M.INTERVAL_LIST[i]] = true
+end
 
 local VALID_WIRES = { both = true, red = true, green = true }
 local VALID_COMPARATORS = {
@@ -35,18 +38,41 @@ local SPECIAL_VIRTUAL_SIGNALS = {
 local INT32_MIN = -2147483648
 local INT32_MAX = 2147483647
 
---- Deep-copies a plain Lua value/table.
----@param value any
----@return any
-function M.deepcopy(value)
-  if type(value) ~= "table" then
-    return value
+--- Truncates a UTF-8 label to at most max_chars Unicode characters without splitting codepoints.
+---@param text any
+---@param max_chars integer|nil
+---@return string
+function M.truncate_label(text, max_chars)
+  max_chars = max_chars or M.MAX_LABEL_LENGTH
+  if type(text) ~= "string" then
+    return ""
   end
-  local copy = {}
-  for k, v in pairs(value) do
-    copy[M.deepcopy(k)] = M.deepcopy(v)
+  if #text <= max_chars then
+    return text
   end
-  return copy
+  local chars = 0
+  local limit = math.min(#text, max_chars * 4)
+  for i = 1, limit do
+    local byte = string.byte(text, i)
+    if byte < 128 or byte >= 192 then
+      chars = chars + 1
+      if chars > max_chars then
+        return string.sub(text, 1, i - 1)
+      end
+    end
+  end
+  if #text <= limit then
+    return text
+  end
+  local last = limit
+  while last > 0 do
+    local next_byte = string.byte(text, last + 1)
+    if next_byte < 128 or next_byte >= 192 then
+      break
+    end
+    last = last - 1
+  end
+  return string.sub(text, 1, last)
 end
 
 --- Returns a fresh default SequencerConfig (schema_version = 1).
@@ -169,7 +195,7 @@ function M.sanitize_trigger(trigger, is_valid_signal)
     end
     return {
       mode = "time",
-      duration_ticks = math.floor(ticks),
+      duration_ticks = clamp_int32(ticks),
     }
   end
   return nil
@@ -203,13 +229,16 @@ function M.migrate_and_sanitize_config(cfg, is_valid_signal)
   end
 
   if type(cfg.steps) == "table" then
-    local raw_count = math.min(#cfg.steps, M.MAX_STEPS)
+    local raw_count = M.MAX_STEPS
+    while raw_count > 0 and cfg.steps[raw_count] == nil do
+      raw_count = raw_count - 1
+    end
     for i = 1, raw_count do
       local raw_step = cfg.steps[i]
       local step = {}
       if type(raw_step) == "table" then
         if type(raw_step.label) == "string" and raw_step.label ~= "" then
-          step.label = string.sub(raw_step.label, 1, M.MAX_LABEL_LENGTH)
+          step.label = M.truncate_label(raw_step.label, M.MAX_LABEL_LENGTH)
         end
         local trig = M.sanitize_trigger(raw_step.trigger, is_valid_signal)
         if trig then

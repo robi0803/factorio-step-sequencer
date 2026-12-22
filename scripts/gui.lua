@@ -1473,9 +1473,7 @@ local function apply_label_editor(player_index, tags)
   if step then
     local tf = gui_state.label_tf
     local text = (tf and tf.valid) and tf.text or ""
-    if #text > config_lib.MAX_LABEL_LENGTH then
-      text = string.sub(text, 1, config_lib.MAX_LABEL_LENGTH)
-    end
+    text = config_lib.truncate_label(text)
     step.label = (text ~= "") and text or nil
   end
   close_label_editor_for_player(player_index)

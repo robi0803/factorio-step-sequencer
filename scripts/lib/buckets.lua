@@ -19,17 +19,20 @@ function M.new()
   return buckets
 end
 
+local function get_unit_slot(buckets, unit_number, interval)
+  local slots = buckets[interval]
+  if not slots then
+    return buckets[1][0]
+  end
+  return slots[unit_number % interval]
+end
+
 --- Adds a unit_number to the slot (unit_number % interval) in O(1).
 ---@param buckets table
 ---@param unit_number integer
 ---@param interval integer
 function M.add(buckets, unit_number, interval)
-  local slots = buckets[interval]
-  if not slots then
-    interval = 1
-    slots = buckets[1]
-  end
-  local slot = slots[unit_number % interval]
+  local slot = get_unit_slot(buckets, unit_number, interval)
   if slot.index[unit_number] then
     return
   end
@@ -44,11 +47,7 @@ end
 ---@param unit_number integer
 ---@param interval integer
 function M.remove(buckets, unit_number, interval)
-  local slots = buckets[interval]
-  if not slots then
-    return
-  end
-  local slot = slots[unit_number % interval]
+  local slot = get_unit_slot(buckets, unit_number, interval)
   local pos = slot.index[unit_number]
   if not pos then
     return

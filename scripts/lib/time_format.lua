@@ -14,9 +14,7 @@ function M.ticks_to_value_unit(ticks)
   end
   if ticks >= 3600 and ticks % 3600 == 0 then
     return ticks / 3600, 3
-  elseif ticks >= 60 and ticks % 60 == 0 then
-    return ticks / 60, 2
-  elseif ticks >= 60 and (ticks * 10) % 60 == 0 then
+  elseif ticks >= 60 and ticks % 6 == 0 then
     return ticks / 60, 2
   end
   return math.floor(ticks), 1
@@ -45,13 +43,10 @@ end
 local function format_compact_duration(ticks)
   if ticks >= 3600 and ticks % 3600 == 0 then
     return string.format("%dm", ticks / 3600)
-  elseif ticks >= 60 then
-    if ticks % 60 == 0 then
-      return string.format("%ds", ticks / 60)
-    end
-    return string.format("%.1fs", ticks / 60)
+  elseif ticks % 60 == 0 then
+    return string.format("%ds", ticks / 60)
   end
-  return string.format("%dt", math.floor(ticks))
+  return string.format("%.1fs", ticks / 60)
 end
 
 --- Formats live elapsed time for the GUI telemetry bar.

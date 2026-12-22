@@ -146,6 +146,60 @@ describe("scripts.lib.config", function()
       assert.are.equal(32, #clean.steps[1].label)
       assert.are.equal(1, clean.steps[1].trigger.duration_ticks)
     end)
+
+    it("clamps oversized and non-finite duration_ticks to int32 max without crashing time_format", function()
+      local time_format = require("scripts.lib.time_format")
+      for _, raw_ticks in ipairs({ 3.6e24, math.huge, 2147483648, 2147483647 }) do
+        local trig = config.sanitize_trigger({ mode = "time", duration_ticks = raw_ticks })
+        assert.are.equal(2147483647, trig.duration_ticks)
+        assert.is_string(time_format.format_elapsed(0, trig.duration_ticks))
+      end
+      for _, bad_ticks in ipairs({ 0, -5, 0 / 0, "bogus" }) do
+        local trig = config.sanitize_trigger({ mode = "time", duration_ticks = bad_ticks })
+        assert.are.equal(1, trig.duration_ticks)
+      end
+    end)
+
+    it("truncates labels to 32 UTF-8 characters without splitting multi-byte codepoints", function()
+      -- 35 Cyrillic 'Ж' (2 bytes each = 70 bytes) -> 32 characters (64 bytes)
+      local cyr = string.rep("\208\150", 35)
+      local clean_cyr = config.truncate_label(cyr)
+      assert.are.equal(string.rep("\208\150", 32), clean_cyr)
+
+      -- 34 CJK '中' (3 bytes each = 102 bytes) -> 32 characters (96 bytes)
+      local cjk = string.rep("\228\184\173", 34)
+      local clean_cjk = config.truncate_label(cjk)
+      assert.are.equal(string.rep("\228\184\173", 32), clean_cjk)
+
+      -- 33 4-byte emoji '🚀' (4 bytes each = 132 bytes) -> 32 characters (128 bytes)
+      local emoji = string.rep("\240\159\154\128", 33)
+      local clean_emoji = config.truncate_label(emoji)
+      assert.are.equal(string.rep("\240\159\154\128", 32), clean_emoji)
+
+      -- Sanitizer uses UTF-8-safe truncation
+      local cfg = config.migrate_and_sanitize_config({
+        schema_version = 1,
+        steps = { { label = cjk } },
+      })
+      assert.are.equal(string.rep("\228\184\173", 32), cfg.steps[1].label)
+    end)
+
+    it("deterministically sanitizes sparse step arrays capped at MAX_STEPS", function()
+      local clean = config.migrate_and_sanitize_config({
+        schema_version = 1,
+        steps = {
+          [1] = { label = "First" },
+          [3] = { label = "Third" },
+          [33] = { label = "OutOfBounds" },
+          [1000] = { label = "WayOut" },
+        },
+      })
+      assert.are.equal(3, #clean.steps)
+      assert.are.equal("First", clean.steps[1].label)
+      assert.is_nil(clean.steps[2].label)
+      assert.is_nil(clean.steps[2].trigger)
+      assert.are.equal("Third", clean.steps[3].label)
+    end)
   end)
 
   describe("move_step", function()
