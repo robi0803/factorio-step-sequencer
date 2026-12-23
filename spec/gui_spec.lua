@@ -322,7 +322,8 @@ describe("scripts.gui", function()
     red_signals[1].count = 99
     gui.refresh_live(st1, entry)
     assert.are.equal(clears_before, st1.in_conn_flow.clear_calls)
-    assert.is_truthy(string.find(st1.in_conn_state.red_lbl.tooltip, "99", 1, true))
+    assert.are.equal("table", type(st1.in_conn_state.red_lbl.tooltip))
+    assert.is_truthy(string.find(st1.in_conn_state.red_lbl.tooltip[4], "99", 1, true))
   end)
 
   it("closes vanilla GUI and shows localized notice when opening an unbuilt sequencer ghost", function()
@@ -477,5 +478,37 @@ describe("scripts.gui", function()
     })
     assert.are.equal("Clicked", entry.config.steps[1].label)
     assert.is_nil(_G.storage.open_guis[1].label_tf)
+  end)
+
+  it("shows frozen status on Aquilo, flushes pending draft before add_step, and closes all GUIs on cleanup", function()
+    local runtime = require("scripts.runtime")
+    local gui = require("scripts.gui")
+    local p1 = make_player(1)
+    local entity = make_entity(109)
+    local entry = runtime.register_entity(entity, {
+      schema_version = 1,
+      steps = { { trigger = { mode = "time", duration_ticks = 300 } } },
+    })
+    gui.open_for_player(p1, entry)
+
+    -- Frozen entity displays vanilla entity-status.frozen instead of No power
+    entity.status = _G.defines.entity_status.frozen
+    gui.refresh_live(_G.storage.open_guis[1], entry)
+    assert.are.same({ "entity-status.frozen" }, _G.storage.open_guis[1].status_label.caption)
+
+    -- Typed time draft is committed before clicking + Add step
+    local tf = _G.storage.open_guis[1].row_time_tfs[1]
+    tf.text = "12"
+    gui.on_gui_text_changed({ player_index = 1, element = tf })
+    gui.on_gui_click({
+      player_index = 1,
+      element = make_widget({ type = "button", tags = { ss_action = "add_step" } }),
+    })
+    assert.are.equal(720, entry.config.steps[1].trigger.duration_ticks)
+    assert.are.equal(2, #entry.config.steps)
+
+    -- close_all closes open windows cleanly
+    gui.close_all()
+    assert.is_nil(_G.storage.open_guis[1])
   end)
 end)

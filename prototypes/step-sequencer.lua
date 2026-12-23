@@ -106,6 +106,7 @@ function M.build_prototypes(data_raw, deepcopy)
   item.name = "step-sequencer"
   item.place_result = "step-sequencer"
   item.stack_size = 50
+  item.weight = 20000
   item.subgroup = "circuit-network"
   item.order = "c[combinators]-d[step-sequencer]"
   item.icon = ICON_PATH

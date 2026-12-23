@@ -307,7 +307,8 @@ describe("scripts.runtime", function()
       local written_tags = {}
       local bp_record = {
         valid = true,
-        is_blueprint = true,
+        type = "blueprint",
+        valid_for_write = true,
         set_blueprint_entity_tag = function(index, key, val)
           written_tags[index] = { key = key, val = val }
         end,
@@ -601,6 +602,39 @@ describe("scripts.runtime", function()
         },
       })
       assert.is_false(mapping_called)
+    end)
+
+    it("restores vanilla arithmetic-combinator parameters when pasted from a step-sequencer", function()
+      local runtime = require("scripts.runtime")
+      local seq = make_mock_entity(64)
+      runtime.register_entity(seq, { schema_version = 1, steps = { { label = "A" } } })
+
+      local orig_params = {
+        first_signal = { type = "item", name = "iron-plate" },
+        operation = "*",
+        second_constant = 10,
+        output_signal = { type = "item", name = "iron-plate" },
+      }
+      local vanilla, vanilla_ctrl = make_mock_entity(65, { name = "arithmetic-combinator" })
+      vanilla.get_control_behavior = function() return vanilla_ctrl end
+      vanilla.combinator_description = "Keep me"
+      vanilla_ctrl.parameters = orig_params
+
+      runtime.on_pre_entity_settings_pasted({ player_index = 1, source = seq, destination = vanilla })
+      -- Simulate Factorio engine overwriting vanilla combinator with shell's 0 + 1 -> signal-S
+      vanilla_ctrl.parameters = { first_constant = 0, second_constant = 1, operation = "+", output_signal = nil }
+      vanilla.combinator_description = ""
+      runtime.on_entity_settings_pasted({ player_index = 1, source = seq, destination = vanilla })
+
+      assert.are.same(orig_params, vanilla_ctrl.parameters)
+      assert.are.equal("Keep me", vanilla.combinator_description)
+    end)
+
+    it("rejects explicitly malformed signal types in is_valid_signal", function()
+      local runtime = require("scripts.runtime")
+      assert.is_false(runtime.is_valid_signal({ type = false, name = "iron-plate" }))
+      assert.is_false(runtime.is_valid_signal({ type = 123, name = "iron-plate" }))
+      assert.is_true(runtime.is_valid_signal({ name = "iron-plate" }))
     end)
   end)
 end)

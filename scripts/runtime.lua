@@ -29,6 +29,7 @@ local PARAMS_BUF = {
 -- Optional hooks registered by GUI module (Milestone 4).
 M.on_entity_unregistered = nil
 M.on_entity_config_pasted = nil
+M.on_configuration_changed_gui = nil
 
 -- Single file-local entity reference + reader to keep on_tick strictly zero-allocation.
 local active_entity
@@ -72,7 +73,7 @@ function M.is_valid_signal(sig)
       return false
     end
   end
-  local sig_type = sig.type or "item"
+  local sig_type = (sig.type == nil) and "item" or sig.type
   if sig_type == "item" then
     return prototypes.item[sig.name] ~= nil
   elseif sig_type == "fluid" then
@@ -101,6 +102,7 @@ function M.ensure_storage()
   storage.open_guis = storage.open_guis or {}
   storage.destroy_registrations = storage.destroy_registrations or {}
   storage.pending_death_configs = storage.pending_death_configs or {}
+  storage.pending_paste_restore = storage.pending_paste_restore or {}
   storage.pos_index = storage.pos_index or {}
 end
 
@@ -440,12 +442,107 @@ function M.on_blueprint_settings_pasted(event)
   end
 end
 
+local function tag_undo_removal(player_index, entity, entry)
+  if not (player_index and entity and entity.valid and entry) then
+    return
+  end
+  local player = game and game.get_player and game.get_player(player_index)
+  local stack = player and player.valid and player.undo_redo_stack
+  if not (stack and stack.get_undo_item_count and stack.get_undo_item_count() > 0) then
+    return
+  end
+  local actions = stack.get_undo_item(1)
+  if not actions then
+    return
+  end
+  local pos = entity.position
+  local surf_idx = entity.surface_index or (entity.surface and entity.surface.index)
+  local serialized = config_lib.serialize_for_blueprint(entry.config, M.is_valid_signal)
+  for idx = #actions, 1, -1 do
+    local act = actions[idx]
+    if act.type == "removed-entity"
+      and act.target
+      and act.target.name == ENTITY_NAME
+      and act.surface_index == surf_idx
+      and act.target.position
+      and act.target.position.x == pos.x
+      and act.target.position.y == pos.y
+    then
+      stack.set_undo_tag(1, idx, "step_sequencer", serialized)
+      return
+    end
+  end
+end
+
+function M.on_marked_for_deconstruction(event)
+  local entity = event.entity
+  if not (entity and entity.valid and entity.name == ENTITY_NAME) then
+    return
+  end
+  local entry = M.get_entry(entity.unit_number)
+  if entry then
+    tag_undo_removal(event.player_index, entity, entry)
+  end
+end
+
 function M.on_destroyed(event)
   local entity = event.entity
   if entity and entity.valid and entity.name == ENTITY_NAME then
+    if event.player_index then
+      local entry = M.get_entry(entity.unit_number)
+      if entry then
+        tag_undo_removal(event.player_index, entity, entry)
+      end
+    end
     M.unregister_unit_number(entity.unit_number)
   end
 end
+
+local function handle_undo_or_redo(event)
+  local actions = event.actions
+  if not actions then
+    return
+  end
+  for i = 1, #actions do
+    local act = actions[i]
+    local target = act.target
+    local surf = act.surface_index and game and game.surfaces and game.surfaces[act.surface_index]
+    if surf and target and target.name == ENTITY_NAME and target.position then
+      if act.type == "removed-entity" and act.tags and act.tags.step_sequencer then
+        local ghosts = surf.find_entities_filtered({
+          name = "entity-ghost",
+          ghost_name = ENTITY_NAME,
+          position = target.position,
+          radius = 0.2,
+        })
+        for g = 1, #ghosts do
+          local ghost = ghosts[g]
+          if ghost.valid then
+            local gtags = ghost.tags or {}
+            gtags.step_sequencer = config_lib.serialize_for_blueprint(act.tags.step_sequencer, M.is_valid_signal)
+            ghost.tags = gtags
+          end
+        end
+      elseif act.type == "copy-entity-settings" then
+        local entities = surf.find_entities_filtered({
+          name = ENTITY_NAME,
+          position = target.position,
+          radius = 0.2,
+        })
+        for e = 1, #entities do
+          local ent = entities[e]
+          local entry = ent.valid and M.get_entry(ent.unit_number)
+          if entry then
+            M.sync_output(entry, true)
+          end
+        end
+      end
+    end
+  end
+end
+
+M.on_undo_applied = handle_undo_or_redo
+M.on_redo_applied = handle_undo_or_redo
 
 function M.on_object_destroyed(event)
   if not storage.destroy_registrations then
@@ -460,8 +557,12 @@ function M.on_object_destroyed(event)
 end
 
 local function resolve_blueprint_target(event)
-  if event.record and event.record.valid and event.record.is_blueprint then
-    return event.record
+  local rec = event.record
+  if rec ~= nil then
+    if rec.valid and rec.type == "blueprint" and rec.valid_for_write then
+      return rec
+    end
+    return nil
   end
   if event.stack and event.stack.valid_for_read and event.stack.is_blueprint then
     return event.stack
@@ -505,11 +606,49 @@ function M.on_player_setup_blueprint(event)
   end
 end
 
+local function is_sequencer_or_ghost(entity)
+  return entity.name == ENTITY_NAME or (entity.type == "entity-ghost" and entity.ghost_name == ENTITY_NAME)
+end
+
+function M.on_pre_entity_settings_pasted(event)
+  local src = event.source
+  local dst = event.destination
+  if not (src and src.valid and dst and dst.valid) then
+    return
+  end
+  if is_sequencer_or_ghost(src) and not is_sequencer_or_ghost(dst) then
+    M.ensure_storage()
+    local cb = dst.get_control_behavior and dst.get_control_behavior()
+    local params = cb and cb.valid and cb.parameters or nil
+    storage.pending_paste_restore[event.player_index or 0] = {
+      dst = dst,
+      params = params,
+      description = dst.combinator_description,
+    }
+  end
+end
+
 function M.on_entity_settings_pasted(event)
   local src = event.source
   local dst = event.destination
   if not (src and src.valid and dst and dst.valid) then
     return
+  end
+
+  local restore_key = event.player_index or 0
+  local snap = storage.pending_paste_restore and storage.pending_paste_restore[restore_key]
+  if snap then
+    storage.pending_paste_restore[restore_key] = nil
+    if snap.dst == dst and not is_sequencer_or_ghost(dst) then
+      local cb = dst.get_or_create_control_behavior and dst.get_or_create_control_behavior()
+      if cb and cb.valid and snap.params ~= nil then
+        cb.parameters = snap.params
+      end
+      if snap.description ~= nil then
+        dst.combinator_description = snap.description
+      end
+      return
+    end
   end
 
   local dst_is_live = dst.name == ENTITY_NAME
@@ -522,6 +661,12 @@ function M.on_entity_settings_pasted(event)
   if src.name == ENTITY_NAME then
     local src_entry = M.get_entry(src.unit_number)
     if not src_entry then
+      if dst_is_live then
+        local dst_entry = M.get_entry(dst.unit_number)
+        if dst_entry then
+          M.sync_output(dst_entry, true)
+        end
+      end
       return
     end
     raw_cfg = src_entry.config
@@ -572,14 +717,19 @@ function M.on_entity_cloned(event)
 end
 
 local function register_untracked_entities()
+  local found = {}
   for _, surface in pairs(game.surfaces) do
     local entities = surface.find_entities_filtered({ name = ENTITY_NAME })
     for i = 1, #entities do
       local entity = entities[i]
       if entity.valid and not storage.sequencers[entity.unit_number] then
-        M.register_entity(entity, nil, nil)
+        found[#found + 1] = entity
       end
     end
+  end
+  table.sort(found, function(a, b) return a.unit_number < b.unit_number end)
+  for i = 1, #found do
+    M.register_entity(found[i], nil, nil)
   end
 end
 
@@ -591,6 +741,9 @@ end
 
 function M.on_configuration_changed()
   M.ensure_storage()
+  if M.on_configuration_changed_gui then
+    M.on_configuration_changed_gui()
+  end
   storage.pos_index = {}
   local sequencers = storage.sequencers
   local units = {}

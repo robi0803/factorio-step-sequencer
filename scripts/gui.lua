@@ -14,6 +14,7 @@ local WIRE_IN_RED = defines.wire_connector_id.combinator_input_red
 local WIRE_IN_GREEN = defines.wire_connector_id.combinator_input_green
 local WIRE_OUT_RED = defines.wire_connector_id.combinator_output_red
 local WIRE_OUT_GREEN = defines.wire_connector_id.combinator_output_green
+local STATUS_FROZEN = defines.entity_status.frozen
 
 local SCAN_INTERVAL_ITEMS = { "1t", "5t", "15t", "30t", "60t" }
 local SCAN_INTERVAL_VALUES = config_lib.INTERVAL_LIST
@@ -41,6 +42,7 @@ local NO_LABEL_INACTIVE = { "", "[color=128,128,128]", { "step-sequencer.gui-no-
 local COLOR_ACTIVE_MUTED = { 48, 48, 48 }
 local COLOR_WHITE = { 1, 1, 1 }
 local STATUS_CAPTION_NO_POWER = { "step-sequencer.gui-status-no-power" }
+local STATUS_CAPTION_FROZEN = { "entity-status.frozen" }
 local STATUS_CAPTION_DISABLED = { "step-sequencer.gui-status-disabled" }
 local STATUS_CAPTION_WORKING = { "step-sequencer.gui-status-working" }
 local ACTIVE_CAPTION_DISABLED = { "step-sequencer.gui-active-disabled" }
@@ -299,20 +301,23 @@ local function close_label_editor_for_player(player_index, player)
   end
 end
 
---- Builds the hover tooltip string for a single circuit network.
-local function build_network_tooltip(net, wire_label, color_name)
-  local header = string.format(
-    "[font=default-bold]Signals\n%s: [color=%s]%d[/color][/font]",
-    wire_label,
-    color_name,
-    net.network_id
-  )
+--- Builds a localized hover tooltip and change-detection key for a single circuit network.
+local function build_network_tooltip(net, wire_label_key, color_name)
+  local header = {
+    "",
+    "[font=default-bold]",
+    { "step-sequencer.gui-tooltip-signals" },
+    "\n",
+    { wire_label_key },
+    string.format(": [color=%s]%d[/color][/font]", color_name, net.network_id),
+  }
   local signals = net.signals
   if not signals or #signals == 0 then
-    return header .. "\nNo signals"
+    return { "", header, "\n", { "step-sequencer.gui-no-signals" } }, tostring(net.network_id) .. ":empty"
   end
 
-  local lines = { header }
+  local lines = {}
+  local key_parts = { tostring(net.network_id), tostring(#signals) }
   local row_items = {}
   local limit = math.min(#signals, 24)
   for i = 1, limit do
@@ -324,15 +329,21 @@ local function build_network_tooltip(net, wire_label, color_name)
         lines[#lines + 1] = table.concat(row_items, "   ")
         row_items = {}
       end
+      key_parts[#key_parts + 1] = (s.signal.type or "item")
+        .. ":" .. s.signal.name
+        .. ":" .. (s.signal.quality or "n")
+        .. "=" .. tostring(s.count)
     end
   end
   if #row_items > 0 then
     lines[#lines + 1] = table.concat(row_items, "   ")
   end
+  local tip = { "", header, "\n", table.concat(lines, "\n") }
   if #signals > limit then
-    lines[#lines + 1] = string.format("... (+%d more)", #signals - limit)
+    tip[#tip + 1] = "\n"
+    tip[#tip + 1] = { "step-sequencer.gui-tooltip-more", #signals - limit }
   end
-  return table.concat(lines, "\n")
+  return tip, table.concat(key_parts, ";")
 end
 
 local function set_network_tooltips(lbl, info, tip)
@@ -368,22 +379,22 @@ local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id,
   local red_id = red_net and red_net.network_id or 0
   local green_id = green_net and green_net.network_id or 0
 
-  local red_tip = nil
-  local green_tip = nil
+  local red_tip, red_key = nil, nil
+  local green_tip, green_key = nil, nil
   if red_net then
-    red_tip = build_network_tooltip(red_net, "Red circuit network", "red")
+    red_tip, red_key = build_network_tooltip(red_net, "step-sequencer.gui-tooltip-red-network", "red")
   end
   if green_net then
-    green_tip = build_network_tooltip(green_net, "Green circuit network", "green")
+    green_tip, green_key = build_network_tooltip(green_net, "step-sequencer.gui-tooltip-green-network", "green")
   end
 
   if conn_state and conn_state.red_id == red_id and conn_state.green_id == green_id then
-    if conn_state.red_tip ~= red_tip then
-      conn_state.red_tip = red_tip
+    if conn_state.red_key ~= red_key then
+      conn_state.red_key = red_key
       set_network_tooltips(conn_state.red_lbl, conn_state.red_info, red_tip)
     end
-    if conn_state.green_tip ~= green_tip then
-      conn_state.green_tip = green_tip
+    if conn_state.green_key ~= green_key then
+      conn_state.green_key = green_key
       set_network_tooltips(conn_state.green_lbl, conn_state.green_info, green_tip)
     end
     return conn_state
@@ -393,8 +404,8 @@ local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id,
   local next_state = {
     red_id = red_id,
     green_id = green_id,
-    red_tip = red_tip,
-    green_tip = green_tip,
+    red_key = red_key,
+    green_key = green_key,
   }
   if not red_net and not green_net then
     flow.add({ type = "label", caption = { "gui-control-behavior.not-connected" } })
@@ -513,7 +524,9 @@ function M.refresh_live(gui_state, entry)
   end
 
   local status_key
-  if not is_powered then
+  if entry.entity.status == STATUS_FROZEN then
+    status_key = 4
+  elseif not is_powered then
     status_key = 1
   elseif cur == 0 then
     status_key = 2
@@ -523,7 +536,10 @@ function M.refresh_live(gui_state, entry)
   if gui_state.last_status_key ~= status_key then
     gui_state.last_status_key = status_key
     local status_sprite, status_caption
-    if status_key == 1 then
+    if status_key == 4 then
+      status_sprite = "utility/status_yellow"
+      status_caption = STATUS_CAPTION_FROZEN
+    elseif status_key == 1 then
       status_sprite = "utility/status_yellow"
       status_caption = STATUS_CAPTION_NO_POWER
     elseif status_key == 2 then
@@ -739,6 +755,30 @@ function M.close_for_entity(unit_number)
   table.sort(to_close)
   for i = 1, #to_close do
     M.close_for_player(to_close[i], false)
+  end
+end
+
+--- Closes all open Step Sequencer windows (used on configuration changes).
+function M.close_all()
+  local open_guis = storage.open_guis
+  if not open_guis or not next(open_guis) then
+    return
+  end
+  local players_to_close = {}
+  for player_index in pairs(open_guis) do
+    players_to_close[#players_to_close + 1] = player_index
+  end
+  table.sort(players_to_close)
+  for i = 1, #players_to_close do
+    M.close_for_player(players_to_close[i], false)
+  end
+end
+
+--- Cleans up open windows when a player leaves, dies, or is removed.
+---@param event table
+function M.on_player_cleanup(event)
+  if event and event.player_index then
+    M.close_for_player(event.player_index, false)
   end
 end
 
@@ -1592,12 +1632,14 @@ function M.on_gui_click(event)
   local unit_number = entry.entity.unit_number
 
   if action == "open_right_picker" then
+    flush_pending_time_drafts(gui_state)
     local cond = get_target_condition(entry, tags)
     local player = game.get_player(event.player_index)
     if cond and player and player.valid then
       open_right_picker(player, cond, tags)
     end
   elseif action == "open_label_editor" then
+    flush_pending_time_drafts(gui_state)
     local step = entry.config.steps[tags.ss_step]
     local player = game.get_player(event.player_index)
     if step and player and player.valid then
@@ -1612,12 +1654,15 @@ function M.on_gui_click(event)
     runtime.sync_output(entry, true)
     M.refresh_live(gui_state, entry)
   elseif action == "set_reset" then
+    flush_pending_time_drafts(gui_state)
     entry.config.reset_condition = empty_circuit_condition()
     M.rebuild_for_entity(unit_number)
   elseif action == "clear_reset" then
+    flush_pending_time_drafts(gui_state)
     entry.config.reset_condition = nil
     M.rebuild_for_entity(unit_number)
   elseif action == "add_step" then
+    flush_pending_time_drafts(gui_state)
     local steps = entry.config.steps
     if #steps < config_lib.MAX_STEPS then
       steps[#steps + 1] = {}
@@ -1629,6 +1674,7 @@ function M.on_gui_click(event)
       M.rebuild_for_entity(unit_number, #steps)
     end
   elseif action == "move_up" then
+    flush_pending_time_drafts(gui_state)
     local idx = tags.ss_step
     if idx and idx > 1 then
       entry.current_step = config_lib.move_step(entry.config, entry.current_step, idx, idx - 1)
@@ -1636,6 +1682,7 @@ function M.on_gui_click(event)
       M.rebuild_for_entity(unit_number, idx - 1)
     end
   elseif action == "move_down" then
+    flush_pending_time_drafts(gui_state)
     local idx = tags.ss_step
     if idx and idx < #entry.config.steps then
       entry.current_step = config_lib.move_step(entry.config, entry.current_step, idx, idx + 1)
@@ -1643,6 +1690,7 @@ function M.on_gui_click(event)
       M.rebuild_for_entity(unit_number, idx + 1)
     end
   elseif action == "delete_step" then
+    flush_pending_time_drafts(gui_state)
     local idx = tags.ss_step
     if idx then
       entry.current_step, entry.elapsed_ticks =
