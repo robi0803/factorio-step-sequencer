@@ -1376,10 +1376,10 @@ def render_4way_sheets(entity_out, shadow_out, samples=64, fast_ao=False, shadow
 
 def build_icon_rig(fast_ao=False):
     """Dedicated Wube-proportioned 64x64 inventory/crafting icon rig (reverse-engineered from base/*-combinator.png):
-    - Fills 64x58 px (area ~2,950 px2) edge-to-edge just like Arithmetic, Decider, and Selector icons
-    - Two prominent vertical steel mounting straps visible ABOVE (y~5..12) and BELOW (y~38..52, with round rivets)
-      the 33x26 px rounded cast-steel 7x5 screen bezel (seated at y~12..38 just like Arithmetic/Decider/Selector!)
-    - Crisp, bold 2-bulb-thick electric-cyan 3-step staircase inside the zero-glare pitch-black screen cavity
+    - Targets a 64x59 px silhouette at y=4..62 with fully contained horizontal terminals
+    - Extended steel mounting straps above and below a 33x25-26 px profiled cast-steel bezel
+    - Projection-calibrated 27x19 px black aperture centered at y~22.5
+    - Crisp 20x14-15 px electric-cyan staircase with dark clearance on every side
     - Chunky left input legs + bold angled Red/Green ceramic posts & right crossbar posts hugging the dark iron hull
     - Hero-scaled brass & copper C.P. Clare stepping relay tucked cleanly into the lower-front bay
     """
@@ -1392,16 +1392,16 @@ def build_icon_rig(fast_ao=False):
     # suppressing another 40% of fine oxidation, grain and bump before mip reduction.
     icon_detail = 0.60
     mat_iron = make_weathered_metal_material(
-        "IconCastIron", (0.035, 0.033, 0.031), rust_color=(0.28, 0.074, 0.018),
-        edge_color=(0.86, 0.83, 0.78),
-        rust_amount=0.56, dirt_amount=0.54, soot_amount=0.68, edge_wear=0.80,
-        metallic=0.78, roughness=0.62, specular=0.32, bump_strength=0.36, ao_samples=ao_samples, detail_gain=icon_detail,
+        "IconCastIron", (0.044, 0.042, 0.039), rust_color=(0.28, 0.074, 0.018),
+        edge_color=(0.92, 0.89, 0.84),
+        rust_amount=0.52, dirt_amount=0.48, soot_amount=0.59, edge_wear=0.86,
+        metallic=0.78, roughness=0.56, specular=0.38, bump_strength=0.30, ao_samples=ao_samples, detail_gain=icon_detail,
     )
     mat_gunmetal = make_weathered_metal_material(
-        "IconGunmetal", (0.058, 0.055, 0.052), rust_color=(0.32, 0.084, 0.022),
-        edge_color=(0.90, 0.87, 0.82),
-        rust_amount=0.58, dirt_amount=0.50, soot_amount=0.60, edge_wear=0.86,
-        metallic=0.84, roughness=0.44, specular=0.36, bump_strength=0.34, ao_samples=ao_samples, detail_gain=icon_detail,
+        "IconGunmetal", (0.071, 0.068, 0.064), rust_color=(0.32, 0.084, 0.022),
+        edge_color=(0.96, 0.93, 0.88),
+        rust_amount=0.53, dirt_amount=0.44, soot_amount=0.51, edge_wear=0.92,
+        metallic=0.84, roughness=0.41, specular=0.42, bump_strength=0.28, ao_samples=ao_samples, detail_gain=icon_detail,
     )
     mat_steel = make_weathered_metal_material(
         "IconSteelStrap", (0.388, 0.354, 0.319), rust_color=(0.34, 0.095, 0.026),
@@ -1418,9 +1418,9 @@ def build_icon_rig(fast_ao=False):
     mat_cavity = make_solid_material("IconCavityBlack", (0.0007, 0.0008, 0.0011), metallic=0.0, roughness=0.98, specular=0.0)
     mat_led_seat = make_solid_material("IconIndicatorSocket", (0.007, 0.008, 0.010), metallic=0.16, roughness=0.58, specular=0.12)
     mat_brass = make_weathered_metal_material(
-        "IconBrass", (0.956, 0.675, 0.214), edge_color=(1.0, 0.93, 0.60),
-        rust_amount=0.20, dirt_amount=0.22, soot_amount=0.30, edge_wear=0.76,
-        metallic=0.92, roughness=0.34, specular=0.58, bump_strength=0.14, ao_samples=ao_samples, detail_gain=icon_detail,
+        "IconBrass", (1.0, 0.710, 0.202), edge_color=(1.0, 0.955, 0.66),
+        rust_amount=0.16, dirt_amount=0.17, soot_amount=0.22, edge_wear=0.85,
+        metallic=0.89, roughness=0.31, specular=0.62, bump_strength=0.12, ao_samples=ao_samples, detail_gain=icon_detail,
     )
     mat_copper = make_weathered_metal_material(
         "IconCopper", (0.95, 0.406, 0.143), edge_color=(1.0, 0.74, 0.48),
@@ -1461,10 +1461,10 @@ def build_icon_rig(fast_ao=False):
     # 2. Compact, tall, dark charcoal-iron hero chassis
     add_sloped_hull(
         root, "IconLowerHull",
-        bot_w=1.10, top_w=1.04,
+        bot_w=1.15, top_w=1.07,
         y_bot_front=-0.42, y_bot_back=0.50,
         y_top_front=-0.48, y_top_back=0.54,
-        z_bot=0.0, z_top=0.42, mat=mat_iron, bevel=0.024,
+        z_bot=0.0, z_top=0.42, mat=mat_iron, bevel=0.027,
     )
     add_sloped_hull(
         root, "IconUpperHull",
@@ -1474,29 +1474,35 @@ def build_icon_rig(fast_ao=False):
         z_bot=0.38, z_top=0.82, mat=mat_gunmetal, bevel=0.028,
     )
 
-    # Subtle raised gunmetal crown rib between the two upper straps (matching Selector's top ridge, no black hole!)
-    add_box(root, "IconTopCrownRib", (0.08, 0.28, 0.032), (-0.42, -0.01, 0.826), mat_iron, bevel=0.008)
+    # Deepen the vertical silhouette without widening the terminal footprint.
+    add_box(root, "IconTopCrownRib", (0.105, 0.29, 0.040), (-0.445, -0.01, 0.828), mat_gunmetal, bevel=0.010)
+
+    # Projecting forged sill behind the relay: a dark, continuous lower edge
+    # with a narrow machined highlight rather than a floating brass gear.
+    add_box(root, "IconLowerSill", (0.155, 0.86, 0.115), (0.528, -0.01, 0.058), mat_iron, bevel=0.018)
+    for sy in (-0.365, 0.345):
+        add_box(root, f"IconSillEnd_{sy}", (0.135, 0.112, 0.165), (0.525, sy, 0.094), mat_gunmetal, bevel=0.015)
 
     # 3. Signature Wube Vertical Steel Mounting Straps above AND just below the screen bezel (Local Y = -0.20, +0.18)!
     #    IMPORTANT: pass `rotation=...` directly into add_box/add_cylinder (transform_apply bakes location in Blender 3.0!)
     for sy in (-0.20, 0.18):
-        # Upper strap ear poking clearly above the back-top ridge (Local X in [-0.54, -0.16], Z up to 0.865!)
-        add_box(root, f"IconUpperStrapTop_{sy}", (0.38, 0.115, 0.064), (-0.34, sy, 0.832), mat_steel, bevel=0.012)
-        add_box(root, f"IconUpperStrapBack_{sy}", (0.12, 0.115, 0.22), (-0.49, sy, 0.74), mat_steel, bevel=0.012)
-        add_cylinder(root, f"IconUpperRivet_{sy}", 0.025, 0.024, (-0.39, sy, 0.868), mat_bezel, vertices=12)
+        # Taller mounting ears retain a readable steel silhouette above the raised display.
+        add_box(root, f"IconUpperStrapTop_{sy}", (0.405, 0.122, 0.070), (-0.355, sy, 0.835), mat_steel, bevel=0.013)
+        add_box(root, f"IconUpperStrapBack_{sy}", (0.135, 0.122, 0.235), (-0.502, sy, 0.747), mat_steel, bevel=0.013)
+        add_cylinder(root, f"IconUpperRivet_{sy}", 0.027, 0.025, (-0.438, sy, 0.873), mat_bezel, vertices=12)
 
         # Short lower strap tab + round rivet right beneath the screen bezel (above the stepping relay arch!)
         add_box(
-            root, f"IconLowerStrap_{sy}", (0.15, 0.112, 0.062), (0.45, sy, 0.765),
-            mat_steel, bevel=0.010, rotation=(0.0, math.radians(24.0), 0.0),
+            root, f"IconLowerStrap_{sy}", (0.205, 0.118, 0.066), (0.433, sy, 0.772),
+            mat_steel, bevel=0.012, rotation=(0.0, math.radians(24.0), 0.0),
         )
         add_cylinder(
-            root, f"IconLowerRivet_{sy}", 0.025, 0.028, (0.47, sy, 0.790),
+            root, f"IconLowerRivet_{sy}", 0.027, 0.030, (0.473, sy, 0.794),
             mat_bezel, vertices=12, rotation=(0.0, math.radians(24.0), 0.0),
         )
 
     # Horizontal retaining bar directly across the front shoulder under the screen bezel
-    add_box(root, "IconScreenRetainerBar", (0.055, 0.78, 0.048), (0.44, -0.01, 0.79), mat_steel, bevel=0.008)
+    add_box(root, "IconScreenRetainerBar", (0.060, 0.80, 0.050), (0.415, -0.01, 0.794), mat_steel, bevel=0.009)
 
     # 4. Bold, chunky Ceramic Terminal Prongs hugging left & right edges (matching vanilla icon prongs!)
     for name_p, loc, rmat, rot in (
@@ -1515,14 +1521,16 @@ def build_icon_rig(fast_ao=False):
 
     # 5. Hero-scaled C.P. Clare Stepping Relay on the +X lower-front flank, tilted -22 deg upward toward camera!
     relay = build_stepping_relay_side(root, mat_iron, mat_steel, mat_brass, mat_copper, mat_phenolic)
-    relay.location = (0.52, -0.01, 0.34)
-    relay.scale = (1.24, 1.38, 1.38)
+    relay.location = (0.545, -0.01, 0.335)
+    relay.scale = (1.27, 1.40, 1.40)
     relay.rotation_euler = Euler((0.0, math.radians(-22.0), 0.0), "XYZ")
 
-    # 6. 4+4 Bold Top-Shoulder LEDs flanking left & right of the screen bezel (with Step 1 glowing bright emerald!)
+    # 6. Keep the eight indicator sockets outside the widened bezel sidewalls.
+    for sy in (-0.45, 0.43):
+        add_box(root, f"IconIndicatorRail_{sy}", (0.77, 0.10, 0.082), (-0.015, sy, 0.775), mat_gunmetal, bevel=0.012)
     icon_leds = [
-        (-0.26, -0.39, 0.828), (-0.07, -0.39, 0.828), (0.12, -0.39, 0.828), (0.31, -0.39, 0.828),
-        (-0.26, 0.37, 0.828), (-0.07, 0.37, 0.828), (0.12, 0.37, 0.828), (0.31, 0.37, 0.828),
+        (-0.30, -0.45, 0.828), (-0.11, -0.45, 0.828), (0.08, -0.45, 0.828), (0.27, -0.45, 0.828),
+        (-0.30, 0.43, 0.828), (-0.11, 0.43, 0.828), (0.08, 0.43, 0.828), (0.27, 0.43, 0.828),
     ]
     for idx, (lx, ly, lz) in enumerate(icon_leds):
         add_cylinder(root, f"IconLedBez_{idx}", 0.038, 0.030, (lx, ly, lz - 0.004), mat_steel, vertices=14)
@@ -1532,14 +1540,70 @@ def build_icon_rig(fast_ao=False):
             dome.visible_glossy = False
             dome.visible_diffuse = False
 
-    # 7. Hero-scaled (1.22x) Rounded Cast-Steel 7x5 Display shifted forward (+X = +0.10) so the upper steel straps
-    #    and top hull ridge show clearly above the screen (y ~ 12..38, matching Arithmetic/Decider/Selector 1:1!)
-    disp = build_display_assembly(root, mat_bezel, mat_cavity, mat_bulb_off, include_icon_glyph=False)
-    disp.location = (0.10, -0.01, 0.832)
-    disp.scale = (1.22, 1.22, 1.18)
+    # 7. Icon-only profiled bezel. Keep the entity's display assembly untouched.
+    # Dimensions below are expressed in nominal 64px inventory pixels; the
+    # render function compensates for camera foreshortening and chassis framing.
+    disp = bpy.data.objects.new("StepSequencerIconDisplay", None)
+    bpy.context.scene.collection.objects.link(disp)
+    disp.parent = root
+    disp.location = (0.025, -0.01, 0.930)
+    pitch = 0.024
+    disp["icon_pitch"] = pitch
 
-    # Upgrade the icon's 7x5 glyph to a bold, 2-bulb-thick 15-bulb ascending staircase that reads instantly at 32x32,
-    # with glossy/diffuse bounce disabled so ZERO cyan bleeds onto the silver steel bezel!
+    # Concentric rounded rectangles, from the embedded casting through the
+    # outer bevel, broad lit face, inner chamfer and light-absorbing cavity.
+    # A 33px outer width around a 27px opening leaves 3px steel sidewalls.
+    profiles = (
+        (30.0, 19.8, 2.00, -7.00),
+        (33.0, 24.6, 3.10, -1.40),
+        (33.0, 24.6, 3.10, -0.75),
+        (31.6, 23.2, 2.60, 0.00),
+        (28.2, 20.3, 2.10, 0.00),
+        (27.0, 19.2, 1.65, -0.50),
+        (27.0, 19.2, 1.65, -1.45),
+    )
+    verts = []
+    faces = []
+    corner_segments = 5
+    ring_size = 4 * (corner_segments + 1)
+    for width, height, radius, depth in profiles:
+        for quadrant in range(4):
+            cx = (width * 0.5 - radius) * (1.0 if quadrant in (0, 3) else -1.0)
+            cy = (height * 0.5 - radius) * (1.0 if quadrant < 2 else -1.0)
+            for segment in range(corner_segments + 1):
+                angle = (quadrant + segment / corner_segments) * math.pi * 0.5
+                verts.append((
+                    pitch * (cx + radius * math.cos(angle)),
+                    pitch * (cy + radius * math.sin(angle)),
+                    pitch * depth,
+                ))
+
+    faces.append(tuple(reversed(range(ring_size))))
+    for layer in range(len(profiles) - 1):
+        outer = layer * ring_size
+        inner = outer + ring_size
+        for i in range(ring_size):
+            j = (i + 1) % ring_size
+            faces.append((outer + i, outer + j, inner + j, inner + i))
+    floor_start = (len(profiles) - 1) * ring_size
+    faces.append(tuple(range(floor_start, floor_start + ring_size)))
+
+    bezel_mesh = bpy.data.meshes.new("IconProfiledBezelMesh")
+    bezel_mesh.from_pydata(verts, [], faces)
+    bezel_mesh.materials.append(mat_bezel)
+    bezel_mesh.materials.append(mat_cavity)
+    # Blacken both the recessed floor and its short inner return, preserving
+    # the full opening instead of allowing a bright vertical metallic lip.
+    for poly in bezel_mesh.polygons:
+        if poly.index >= len(faces) - ring_size - 1:
+            poly.material_index = 1
+    bezel_mesh.update()
+    bezel_obj = bpy.data.objects.new("IconProfiledBezel", bezel_mesh)
+    bpy.context.scene.collection.objects.link(bezel_obj)
+    bezel_obj.parent = disp
+
+    # 6 * 2.85 + 2 * 1.33 = 19.76px wide. Four row intervals plus the
+    # bulb diameters give ~14.5px height, leaving a dark perimeter at 64px.
     bold_icon_staircase = {
         (4, 0), (5, 0), (6, 0),
         (4, 1), (5, 1),
@@ -1547,41 +1611,62 @@ def build_icon_rig(fast_ao=False):
         (2, 3), (3, 3),
         (0, 4), (1, 4), (2, 4), (3, 4),
     }
-    mat_icon_cyan = make_emissive_material("IconBulbBoldCyan", (0.04, 0.84, 1.0), strength=3.4)
-    for child in list(disp.children):
-        if child.name.startswith("Bulb_"):
-            parts = child.name.split("_")
-            col, row = int(parts[1]), int(parts[2])
-            if (col, row) in bold_icon_staircase:
-                child.data.materials[0] = mat_icon_cyan
-                child.scale = (1.22, 1.22, 1.15)
-                child.visible_glossy = False
-                child.visible_diffuse = False
+    mat_icon_cyan = make_emissive_material("IconBulbBoldCyan", (0.035, 0.84, 1.0), strength=3.4)
+    for row in range(5):
+        for col in range(7):
+            lit = (col, row) in bold_icon_staircase
+            radius = 1.33 if lit else 0.96
+            bulb = add_sphere(
+                disp, f"IconBulb_{col}_{row}", radius * pitch,
+                ((col - 3) * 2.85 * pitch, ((2 - row) * 2.94 + 0.35) * pitch, -1.40 * pitch),
+                mat_icon_cyan if lit else mat_bulb_off,
+            )
+            if lit:
+                bulb.visible_glossy = False
+                bulb.visible_diffuse = False
 
     return root, disp
 
 
 def overlay_crisp_icon_staircase(icon_256):
-    """Reinforces vivid electric-cyan saturation (#00d8ff .. #88fbff core) on the lit 7x5 icon bulbs
-    without bleeding any glow onto the surrounding silver steel bezel!
-    """
+    """Strengthen cyan bulb cores without enlarging the projected glyph or its alpha footprint."""
     rgba = icon_256.convert("RGBA")
     px = rgba.load()
     w, h = rgba.size
-    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    mask = Image.new("L", (w, h), 0)
+    direct = mask.load()
     for y in range(h):
         for x in range(w):
             r, g, b, a = px[x, y]
-            # Strictly match direct emissive cyan bulb pixels (visible_glossy=False prevents bezel reflections)
-            if a > 220 and b > 175 and g > 145 and (b - r) > 75:
-                t = min(1.0, max(0.0, (r - 15) / 220.0))
-                nr = int(12 + 165 * (t ** 2.0))
-                ng = int(218 + 37 * t)
-                nb = 255
-                px[x, y] = (nr, ng, nb, a)
-                glow.putpixel((x, y), (0, 200, 255, 115))
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=2.2))
-    return Image.alpha_composite(rgba, glow)
+            # Require cyan rather than merely blue or green; leave steel and LEDs alone.
+            if a > 220 and b > 175 and g > 145 and b - r > 75 and g - r > 45:
+                direct[x, y] = 255
+
+    bounds = mask.getbbox()
+    if not bounds:
+        return rgba
+
+    # About 0.4 inventory pixels at the oversampled render resolution.
+    # A tight field preserves the individual bulb edges at technology-icon size.
+    radius = max(0.8, min(w, h) / 240.0)
+    soft = mask.filter(ImageFilter.GaussianBlur(radius=radius))
+    field = soft.load()
+    pad = int(math.ceil(radius * 2.0))
+    x0, y0, x1, y1 = bounds
+    for y in range(max(0, y0 - pad), min(h, y1 + pad)):
+        for x in range(max(0, x0 - pad), min(w, x1 + pad)):
+            r, g, b, a = px[x, y]
+            coverage = field[x, y] / 255.0
+            if direct[x, y]:
+                # Saturated cyan perimeter and a lighter electric-cyan core.
+                t = min(1.0, max(0.0, (coverage - 0.46) / 0.54))
+                px[x, y] = (int(5 + 125 * t * t), int(216 + 35 * t), 255, a)
+            elif a > 220 and max(r, g, b) < 68 and coverage > 0.025:
+                # Restrict a faint inter-bulb lift to the dark screen substrate.
+                # Never dilate the silhouette, brighten steel or change alpha.
+                lift = coverage * coverage
+                px[x, y] = (r, min(255, g + int(60 * lift)), min(255, b + int(82 * lift)), a)
+    return rgba
 
 
 def render_inventory_icon(icon_out, icon_64_preview_out=None, tech_icon_out=None, samples=64, fast_ao=False):
@@ -1590,51 +1675,107 @@ def render_inventory_icon(icon_out, icon_64_preview_out=None, tech_icon_out=None
     clear_scene()
     root, disp = build_icon_rig(fast_ao=fast_ao)
     set_orientation(root, disp, -math.pi / 2.0)
-    # Gentle 6-deg tilt toward the 33-deg studio camera so all 5 bulb rows clear the lower bezel cleanly
-    disp.rotation_euler = Euler((math.radians(6.0), 0.0, math.pi / 2.0), "XYZ")
+    # The display faces the camera with 27 degrees of residual foreshortening.
+    display_tilt = math.radians(6.0)
+    camera_tilt = math.radians(33.0)
+    disp.rotation_euler = Euler((display_tilt, 0.0, math.pi / 2.0), "XYZ")
 
-    cam = setup_scene_camera_and_lights(ortho_scale=1.68, res_x=256, res_y=256, square_tiles=False, samples=samples)
-    # Steeper 33-deg-from-vertical studio icon angle (matching vanilla combinator icons!)
+    # Overscan is essential: the original 1.68-unit frame could clip the
+    # rear mounting ears before Pillow had a chance to measure the silhouette.
+    cam = setup_scene_camera_and_lights(ortho_scale=2.40, res_x=384, res_y=384, square_tiles=False, samples=samples)
     cam.location = (-0.01, -6.5, 10.0)
-    cam.rotation_euler = Euler((math.radians(33.0), 0.0, 0.0), "XYZ")
+    cam.rotation_euler = Euler((camera_tilt, 0.0, 0.0), "XYZ")
+    bpy.context.view_layer.update()
 
-    # Calibrated dark-iron studio icon lighting (hitting vanilla icon luma: p10~24, med~84, p75~135, p95~195)
-    bpy.context.scene.view_settings.exposure = 0.16
+    # Measure the evaluated chassis in orthographic camera space, excluding
+    # the display subtree. This makes bezel and glyph dimensions independent
+    # of the terminal span, relay scale, bevel modifiers and camera overscan.
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    view = cam.matrix_world.inverted()
+    xmin = ymin = float("inf")
+    xmax = ymax = float("-inf")
+    pending = list(root.children)
+    while pending:
+        obj = pending.pop()
+        if obj == disp:
+            continue
+        pending.extend(obj.children)
+        if obj.hide_render or obj.type not in {"MESH", "CURVE", "SURFACE", "FONT"}:
+            continue
+        evaluated = obj.evaluated_get(depsgraph)
+        mesh = evaluated.to_mesh()
+        if mesh is None:
+            continue
+        try:
+            transform = view @ evaluated.matrix_world
+            for vertex in mesh.vertices:
+                co = transform @ vertex.co
+                xmin = min(xmin, co.x)
+                xmax = max(xmax, co.x)
+                ymin = min(ymin, co.y)
+                ymax = max(ymax, co.y)
+        finally:
+            evaluated.to_mesh_clear()
+
+    if xmax > xmin and ymax > ymin:
+        unit_x = (xmax - xmin) / 64.0
+        unit_y = (ymax - ymin) / 59.0
+        pitch = float(disp["icon_pitch"])
+        residual_tilt = camera_tilt - display_tilt
+        disp.scale = (
+            unit_x / pitch,
+            unit_y / (pitch * math.cos(residual_tilt)),
+            unit_y / pitch,
+        )
+
+        # The aperture begins 0.50 nominal pixels below the bezel face.
+        # Align that opening, not the casting's bounding box, to y=22.5.
+        local_view = view @ root.matrix_world
+        disp.location = (0.0, -0.01, 0.930)
+        origin = local_view @ disp.location
+        target_y = ymax - (22.5 - 4.0) * unit_y
+        target_y += 0.50 * unit_y * math.sin(residual_tilt)
+        if abs(local_view[1][0]) > 1.0e-6:
+            disp.location.x = (target_y - origin.y) / local_view[1][0]
+        bpy.context.view_layer.update()
+
+    # Preserve deep cavity shadows while lifting exposed forged-charcoal planes.
+    bpy.context.scene.view_settings.exposure = 0.22
     bg = bpy.context.scene.world.node_tree.nodes.get("Background")
     if bg:
         bg.inputs["Color"].default_value = (0.095, 0.092, 0.088, 1.0)
-        bg.inputs["Strength"].default_value = 0.55
+        bg.inputs["Strength"].default_value = 0.57
     key_sun = bpy.data.objects.get("KeySun")
     if key_sun:
-        # Broaden the icon-only key so machined highlights survive mip reduction.
-        key_sun.data.energy = 8.8
-        key_sun.data.angle = math.radians(8.0)
-        key_sun.rotation_euler = Euler((math.radians(14.0), math.radians(-36.0), math.radians(10.0)), "XYZ")
+        # Stronger directional separation on the charcoal shoulders and brass teeth.
+        key_sun.data.energy = 9.6
+        key_sun.data.angle = math.radians(7.0)
+        key_sun.rotation_euler = Euler((math.radians(18.0), math.radians(-38.0), math.radians(10.0)), "XYZ")
     fill_sun = bpy.data.objects.get("FillLight")
     if fill_sun:
-        fill_sun.data.energy = 0.55
-        fill_sun.data.angle = math.radians(12.0)
+        fill_sun.data.energy = 0.62
+        fill_sun.data.angle = math.radians(13.0)
 
     raw_path = os.path.join(TMP_DIR, "icon_256.png")
     bpy.context.scene.render.filepath = raw_path
     bpy.ops.render.render(write_still=True)
 
-    base = overlay_crisp_icon_staircase(Image.open(raw_path).convert("RGBA"))
-    # Auto-frame tightly to 64x58 px (with 1 px horizontal & 3-5 px vertical margin matching Arithmetic/Selector!)
+    with Image.open(raw_path) as rendered:
+        base = overlay_crisp_icon_staircase(rendered.convert("RGBA"))
+
+    # Measure solid coverage rather than isolated subpixel render noise.
     alpha = base.getchannel("A").point(lambda a: 255 if a >= 24 else 0)
     bb = alpha.getbbox()
+    framed64 = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     if bb:
         cropped = base.crop(bb)
-        cw, ch = cropped.size
-        # Fit into 63 x 58 target box inside 64x64 (preserving aspect ratio, centered at y ~ 33.5 like vanilla!)
-        scale = min(63.5 / cw, 58.0 / ch)
-        nw = max(1, min(64, int(round(cw * scale))))
-        nh = max(1, min(64, int(round(ch * scale))))
+        # The dedicated chassis supplies the vertical mass. Normalize residual
+        # subpixel/aspect variation to the audited (0, 4, 64, 63) footprint.
+        # Resize the whole silhouette together, never clip terminal geometry.
+        nw, nh = 64, 59
+        ox, oy = 0, 4
         resized64 = cropped.resize((nw, nh), Image.LANCZOS)
-        framed64 = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-        ox = (64 - nw) // 2
-        oy = 5 + max(0, (57 - nh) // 2)
-        framed64.paste(resized64, (ox, min(64 - nh, oy)))
+        framed64.paste(resized64, (ox, oy))
     else:
         framed64 = base.resize((64, 64), Image.LANCZOS)
 
@@ -1643,16 +1784,15 @@ def render_inventory_icon(icon_out, icon_64_preview_out=None, tech_icon_out=None
 
     if tech_icon_out:
         if bb:
-            cropped_tech = base.crop(bb)
-            cw, ch = cropped_tech.size
-            t_scale = min(232.0 / cw, 224.0 / ch)
-            tnw = max(1, min(256, int(round(cw * t_scale))))
-            tnh = max(1, min(256, int(round(ch * t_scale))))
-            resized256 = cropped_tech.resize((tnw, tnh), Image.LANCZOS)
+            # Use the oversampled 3D master directly, never an enlarged 64px mip.
+            # Retain the inventory silhouette ratio with generous technology padding.
+            tnw = 232
+            tnh = int(round(tnw * 59.0 / 64.0))
+            resized256 = cropped.resize((tnw, tnh), Image.LANCZOS)
             tech256 = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
             tech256.paste(resized256, ((256 - tnw) // 2, (256 - tnh) // 2))
         else:
-            tech256 = base
+            tech256 = base.resize((256, 256), Image.LANCZOS)
         tech256.save(tech_icon_out)
 
     if icon_out:
