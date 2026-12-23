@@ -305,11 +305,11 @@ end
 local function build_network_tooltip(net, wire_label_key, color_name)
   local header = {
     "",
-    "[font=default-bold]",
+    "[font=default-bold][color=255,230,192]",
     { "step-sequencer.gui-tooltip-signals" },
     "\n",
     { wire_label_key },
-    string.format(": [color=%s]%d[/color][/font]", color_name, net.network_id),
+    string.format(": [/color][color=%s]%d[/color][/font]", color_name, net.network_id),
   }
   local signals = net.signals
   if not signals or #signals == 0 then
@@ -380,26 +380,8 @@ local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id,
   local red_id = red_net and red_net.network_id or 0
   local green_id = green_net and green_net.network_id or 0
 
-  if conn_state and conn_state.red_id == red_id and conn_state.green_id == green_id then
-    if refresh_tooltips == false then
-      return conn_state
-    end
-    local red_tip, red_key = nil, nil
-    local green_tip, green_key = nil, nil
-    if red_net then
-      red_tip, red_key = build_network_tooltip(red_net, "step-sequencer.gui-tooltip-red-network", "red")
-    end
-    if green_net then
-      green_tip, green_key = build_network_tooltip(green_net, "step-sequencer.gui-tooltip-green-network", "green")
-    end
-    if conn_state.red_key ~= red_key then
-      conn_state.red_key = red_key
-      set_network_tooltips(conn_state.red_lbl, conn_state.red_info, red_tip)
-    end
-    if conn_state.green_key ~= green_key then
-      conn_state.green_key = green_key
-      set_network_tooltips(conn_state.green_lbl, conn_state.green_info, green_tip)
-    end
+  local same_topology = conn_state and conn_state.red_id == red_id and conn_state.green_id == green_id
+  if same_topology and refresh_tooltips == false then
     return conn_state
   end
 
@@ -410,6 +392,18 @@ local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id,
   end
   if green_net then
     green_tip, green_key = build_network_tooltip(green_net, "step-sequencer.gui-tooltip-green-network", "green")
+  end
+
+  if same_topology then
+    if conn_state.red_key ~= red_key then
+      conn_state.red_key = red_key
+      set_network_tooltips(conn_state.red_lbl, conn_state.red_info, red_tip)
+    end
+    if conn_state.green_key ~= green_key then
+      conn_state.green_key = green_key
+      set_network_tooltips(conn_state.green_lbl, conn_state.green_info, green_tip)
+    end
+    return conn_state
   end
 
   flow.clear()

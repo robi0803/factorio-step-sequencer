@@ -59,7 +59,7 @@ The **Step Sequencer** mod introduces a single hardware-inspired circuit entity�
   - Scrollable 32-step table + `+ Add step` footer button (disabled at 32): Active LED & index (`#1`..`#N`), Label `textfield` (max 32 chars), Advance Trigger (`Hold` | `Circuit` | `Time`), and row controls (`▲`, `▼`, Delete).
   - Circuit strips use vertically stacked, uncolored `R`/`G` wire checkboxes and a unified right-hand slot that opens a Signal / Constant picker (with constant input at the bottom).
 - **Output Section (bottom, stacked vertically below Steps):** Output signal `choose-elem-button` (quality-aware, default `signal-S`).
-- **Live Telemetry:** Refreshes status LED, active-row indicator, elapsed timer, and circuit connection tooltips every 6 ticks without rebuilding editable step widgets.
+- **Live Telemetry:** Refreshes status LED, active-row indicator, elapsed timer, signal-slot badges, and connected network IDs every 6 ticks (with full circuit tooltip signal contents throttled to every 60 ticks and immediately on open/topology change) without rebuilding editable step widgets.
 
 ## 5. Visuals, `7×5` Pixel Display & 4+4 Shoulder LEDs
 
