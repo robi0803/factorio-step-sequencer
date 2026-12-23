@@ -322,6 +322,12 @@ end
 --- Hot-path tick handler: iterates only active interval sub-buckets.
 ---@param event EventData.on_tick
 function M.on_tick(event)
+  local pending_undo = storage.pending_undo_tags
+  if pending_undo then
+    storage.pending_undo_tags = nil
+    M.flush_pending_undo_tags(pending_undo)
+  end
+
   local sequencers = storage.sequencers
   local buckets = storage.buckets
   if not (sequencers and buckets) then
@@ -488,35 +494,77 @@ function M.on_blueprint_settings_pasted(event)
   end
 end
 
+local function try_tag_undo_action(player_index, action_type, surf_idx, pos_x, pos_y, tag_key, tag_val, max_items)
+  local player = game and game.get_player and game.get_player(player_index)
+  local stack = player and player.valid and player.undo_redo_stack
+  if not (stack and stack.get_undo_item_count) then
+    return false
+  end
+  local count = stack.get_undo_item_count()
+  if count <= 0 then
+    return false
+  end
+  local limit = math.min(count, max_items or 1)
+  for item_idx = 1, limit do
+    local actions = stack.get_undo_item(item_idx)
+    if actions then
+      for idx = #actions, 1, -1 do
+        local act = actions[idx]
+        local target = act.target
+        if act.type == action_type
+          and target
+          and target.name == ENTITY_NAME
+          and act.surface_index == surf_idx
+          and target.position
+          and math.abs(target.position.x - pos_x) < 0.01
+          and math.abs(target.position.y - pos_y) < 0.01
+          and not (act.tags and act.tags[tag_key])
+        then
+          stack.set_undo_tag(item_idx, idx, tag_key, tag_val)
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+function M.flush_pending_undo_tags(pending)
+  for i = 1, #pending do
+    local req = pending[i]
+    try_tag_undo_action(req.player_index, req.action_type, req.surf_idx, req.x, req.y, req.tag_key, req.tag_val, 4)
+  end
+end
+
 local function tag_undo_action(player_index, entity, action_type, tag_key, tag_val)
   if not (player_index and entity and entity.valid) then
     return
   end
-  local player = game and game.get_player and game.get_player(player_index)
-  local stack = player and player.valid and player.undo_redo_stack
-  if not (stack and stack.get_undo_item_count and stack.get_undo_item_count() > 0) then
-    return
-  end
-  local actions = stack.get_undo_item(1)
-  if not actions then
-    return
-  end
   local pos = entity.position
   local surf_idx = entity.surface_index or (entity.surface and entity.surface.index)
-  for idx = #actions, 1, -1 do
-    local act = actions[idx]
-    if act.type == action_type
-      and act.target
-      and act.target.name == ENTITY_NAME
-      and act.surface_index == surf_idx
-      and act.target.position
-      and act.target.position.x == pos.x
-      and act.target.position.y == pos.y
-    then
-      stack.set_undo_tag(1, idx, tag_key, tag_val)
-      return
-    end
+  if not (pos and surf_idx) then
+    return
   end
+  -- Factorio 2.0/2.1 pushes the undo item AFTER on_player_mined_entity / on_entity_settings_pasted
+  -- returns; try immediately first, and if not on the stack yet, flush on the very next tick.
+  if try_tag_undo_action(player_index, action_type, surf_idx, pos.x, pos.y, tag_key, tag_val, 1) then
+    return
+  end
+  M.ensure_storage()
+  local pending = storage.pending_undo_tags
+  if not pending then
+    pending = {}
+    storage.pending_undo_tags = pending
+  end
+  pending[#pending + 1] = {
+    player_index = player_index,
+    action_type = action_type,
+    surf_idx = surf_idx,
+    x = pos.x,
+    y = pos.y,
+    tag_key = tag_key,
+    tag_val = tag_val,
+  }
 end
 
 local function tag_undo_removal(player_index, entity, entry)
@@ -580,18 +628,35 @@ local function handle_undo_or_redo(event, is_redo)
     local surf = act.surface_index and game and game.surfaces and game.surfaces[act.surface_index]
     if surf and target and target.name == ENTITY_NAME and target.position then
       if act.type == "removed-entity" and act.tags and act.tags.step_sequencer then
+        local serialized = config_lib.serialize_for_blueprint(act.tags.step_sequencer, M.is_valid_signal)
         local ghosts = surf.find_entities_filtered({
           name = "entity-ghost",
           ghost_name = ENTITY_NAME,
           position = target.position,
           radius = 0.2,
         })
-        for g = 1, #ghosts do
-          local ghost = ghosts[g]
-          if ghost.valid then
-            local gtags = ghost.tags or {}
-            gtags.step_sequencer = config_lib.serialize_for_blueprint(act.tags.step_sequencer, M.is_valid_signal)
-            ghost.tags = gtags
+        if #ghosts > 0 then
+          for g = 1, #ghosts do
+            local ghost = ghosts[g]
+            if ghost.valid then
+              local gtags = ghost.tags or {}
+              gtags.step_sequencer = serialized
+              ghost.tags = gtags
+            end
+          end
+        else
+          -- Editor / instant-build undo revives a live entity directly without leaving a ghost.
+          local entities = surf.find_entities_filtered({
+            name = ENTITY_NAME,
+            position = target.position,
+            radius = 0.2,
+          })
+          for e = 1, #entities do
+            local ent = entities[e]
+            local entry = ent.valid and M.get_entry(ent.unit_number)
+            if entry then
+              M.apply_config(entry, serialized, false)
+            end
           end
         end
       elseif act.type == "copy-entity-settings" then
@@ -639,25 +704,30 @@ function M.on_object_destroyed(event)
 end
 
 local function resolve_blueprint_target(event)
+  -- Factorio 2.0/2.1: event.record is writable during on_player_setup_blueprint even when in
+  -- "my blueprints" or clipboard (where valid_for_write may be false).
   local rec = event.record
-  if rec ~= nil then
-    if rec.valid and rec.type == "blueprint" and rec.valid_for_write then
-      return rec
-    end
-    return nil
+  if rec ~= nil and rec.valid and rec.type == "blueprint" then
+    return rec
   end
   if event.stack and event.stack.valid_for_read and event.stack.is_blueprint then
     return event.stack
   end
-  local player = game.get_player(event.player_index)
+  local player = game and game.get_player and game.get_player(event.player_index)
   if not player then
     return nil
   end
-  if player.blueprint_to_setup and player.blueprint_to_setup.valid_for_read then
+  if player.blueprint_to_setup and player.blueprint_to_setup.valid_for_read
+    and player.blueprint_to_setup.is_blueprint
+  then
     return player.blueprint_to_setup
   end
   if player.cursor_stack and player.cursor_stack.valid_for_read and player.cursor_stack.is_blueprint then
     return player.cursor_stack
+  end
+  local crec = player.cursor_record
+  if crec ~= nil and crec.valid and crec.type == "blueprint" then
+    return crec
   end
   return nil
 end
@@ -682,7 +752,7 @@ function M.on_player_setup_blueprint(event)
       local entry = sequencers[entity.unit_number]
       if entry then
         local serialized = config_lib.serialize_for_blueprint(entry.config, M.is_valid_signal)
-        bp.set_blueprint_entity_tag(index, "step_sequencer", serialized)
+        pcall(bp.set_blueprint_entity_tag, index, "step_sequencer", serialized)
       end
     end
   end

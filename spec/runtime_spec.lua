@@ -723,5 +723,125 @@ describe("scripts.runtime", function()
       assert.are.equal(2, entry2.current_step)
       assert.are.equal(55, entry2.elapsed_ticks)
     end)
+
+    it("tags event.record even when valid_for_write is false and falls back to cursor_record", function()
+      local runtime = require("scripts.runtime")
+      local live_entity = make_mock_entity(70)
+      runtime.register_entity(live_entity, {
+        schema_version = 1,
+        end_behavior = "halt",
+        steps = { { label = "ClipboardStep" } },
+      })
+
+      local written = {}
+      local ro_record = {
+        valid = true,
+        type = "blueprint",
+        valid_for_write = false,
+        set_blueprint_entity_tag = function(idx, key, val)
+          written[idx] = { key = key, val = val }
+        end,
+      }
+      runtime.on_player_setup_blueprint({
+        player_index = 1,
+        record = ro_record,
+        mapping = { get = function() return { [1] = live_entity } end },
+      })
+      assert.is_not_nil(written[1])
+      assert.are.equal("ClipboardStep", written[1].val.steps[1].label)
+
+      -- Fallback to player.cursor_record when event.record and event.stack are nil
+      local cursor_written = {}
+      _G.game = {
+        get_player = function()
+          return {
+            valid = true,
+            cursor_record = {
+              valid = true,
+              type = "blueprint",
+              set_blueprint_entity_tag = function(idx, key, val)
+                cursor_written[idx] = { key = key, val = val }
+              end,
+            },
+          }
+        end,
+      }
+      runtime.on_player_setup_blueprint({
+        player_index = 1,
+        mapping = { get = function() return { [1] = live_entity } end },
+      })
+      assert.is_not_nil(cursor_written[1])
+      assert.are.equal("ClipboardStep", cursor_written[1].val.steps[1].label)
+    end)
+
+    it("defers undo tagging to the next tick when UndoRedoStack updates after on_player_mined_entity", function()
+      local runtime = require("scripts.runtime")
+      local seq = make_mock_entity(71, { position = { x = 8, y = 9 } })
+      runtime.register_entity(seq, {
+        schema_version = 1,
+        scan_interval = 15,
+        steps = { { label = "Mined1" }, { label = "Mined2" } },
+      })
+
+      -- Simulate real Factorio 2.0/2.1: undo stack is still EMPTY during on_player_mined_entity
+      local undo_items = {}
+      local ghost = make_mock_entity(72, {
+        name = "entity-ghost",
+        type = "entity-ghost",
+        ghost_name = "step-sequencer",
+        position = { x = 8, y = 9 },
+        tags = {},
+      })
+      _G.game = {
+        tick = 10,
+        surfaces = {
+          [1] = {
+            find_entities_filtered = function(filter)
+              if filter.name == "entity-ghost" then
+                return { ghost }
+              end
+              return {}
+            end,
+          },
+        },
+        get_player = function()
+          return {
+            valid = true,
+            undo_redo_stack = {
+              get_undo_item_count = function() return #undo_items end,
+              get_undo_item = function(item_idx) return undo_items[item_idx] end,
+              set_undo_tag = function(item_idx, action_idx, key, val)
+                undo_items[item_idx][action_idx].tags[key] = val
+              end,
+            },
+          }
+        end,
+      }
+
+      runtime.on_destroyed({ entity = seq, player_index = 1, tick = 10 })
+      assert.is_not_nil(_G.storage.pending_undo_tags)
+
+      -- Engine finishes pushing the removed-entity undo item after the event returns
+      undo_items[1] = {
+        {
+          type = "removed-entity",
+          surface_index = 1,
+          target = { name = "step-sequencer", position = { x = 8, y = 9 } },
+          tags = {},
+        },
+      }
+
+      -- Next tick flushes the pending tag onto the undo stack
+      runtime.on_tick({ tick = 11 })
+      assert.is_nil(_G.storage.pending_undo_tags)
+      assert.is_not_nil(undo_items[1][1].tags.step_sequencer)
+      assert.are.equal("Mined2", undo_items[1][1].tags.step_sequencer.steps[2].label)
+
+      -- Ctrl+Z restores the ghost's step_sequencer tags
+      runtime.on_undo_applied({ actions = undo_items[1] })
+      assert.is_not_nil(ghost.tags.step_sequencer)
+      assert.are.equal("Mined2", ghost.tags.step_sequencer.steps[2].label)
+      assert.are.equal(15, ghost.tags.step_sequencer.scan_interval)
+    end)
   end)
 end)
