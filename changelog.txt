@@ -1,0 +1,14 @@
+---------------------------------------------------------------------------------------------------
+Version: 1.0.0
+Date: 2026-12-23
+  Features:
+    - Added the step sequencer, a 1x2 combinator that tracks up to 32 ordered steps and outputs the active step number on a signal of your choice.
+    - Each step can advance on a circuit condition, advance after a set time, or hold until reset.
+    - Circuit conditions can read the red wire, the green wire or both, and support quality signals.
+    - Added an optional global reset condition that returns the sequence to step 1.
+    - Sequences can loop, or stop after the last step until reset.
+    - Added a configurable scan interval from 1 to 60 ticks to reduce UPS cost in large factories.
+    - The entity shows its active step on a built-in display and LED strip.
+    - Settings are kept through blueprints, copy and paste, undo and redo, upgrades and rebuilding after destruction.
+    - Added the step sequencer technology, unlocked with automation and logistic science.
+    - Added support for Space Age, including freezing on Aquilo and building on space platforms.

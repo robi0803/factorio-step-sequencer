@@ -1,10 +1,9 @@
 {
   "name": "step-sequencer",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "title": "Step Sequencer",
-  "author": "robi0803",
-  "homepage": "https://github.com/robi0803/factorio-step-sequencer",
-  "description": "Adds a hardware-inspired Step Sequencer combinator that tracks up to 32 ordered stages over Red/Green circuit wires and outputs the active step index.",
+  "author": "str1771",
+  "description": "Adds a hardware-inspired Step Sequencer combinator that tracks up to 32 ordered steps over red and green circuit wires and outputs the active step index.",
   "factorio_version": "2.1",
   "dependencies": [
     "base >= 2.1",

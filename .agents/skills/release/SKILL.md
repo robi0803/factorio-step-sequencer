@@ -30,6 +30,6 @@ description: >-
      - 500-sequencer UPS benchmark (`< 0.5 ms/tick` in `show-time-usage`).
 
 4. **Build Clean Versioned Zip**
-   - Package `dist/step-sequencer_<version>.zip` with top-level folder `step-sequencer_<version>/` containing ONLY runtime mod files (`info.json`, `data.lua`, `control.lua`, `scripts/`, `prototypes/`, `graphics/`, `locale/`, `thumbnail.png`, `changelog.txt`, `LICENSE`, `README.md`).
-   - Exclude dev/source artifacts: `.git/`, `.agents/`, `.vscode/`, `assets/`, `docs/`, `spec/`, `.luacheckrc`, `.busted`, `AGENTS.md`, `dist/`, `*.zip`.
+   - Package `dist/step-sequencer_<version>.zip` with top-level folder `step-sequencer_<version>/` containing ONLY runtime mod files (`info.json`, `data.lua`, `data-updates.lua`, `control.lua`, `scripts/`, `prototypes/`, `graphics/`, `locale/`, `thumbnail.png`, `changelog.txt`, `LICENSE`, `README.md`).
+   - Exclude dev/source artifacts: `.git/`, `.agents/`, `.vscode/`, `assets/`, `docs/`, `spec/`, `tools/`, `.env*`, `.luacheckrc`, `.busted`, `AGENTS.md`, `dist/`, `*.zip`.
    - Inspect archive contents (`unzip -l dist/step-sequencer_<version>.zip`) to confirm clean layout and verify no dev files leaked in.
