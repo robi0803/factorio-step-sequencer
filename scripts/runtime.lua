@@ -17,14 +17,32 @@ local WIRE_IN_GREEN = defines.wire_connector_id.combinator_input_green
 local STATUS_NO_POWER = defines.entity_status.no_power
 local STATUS_LOW_POWER = defines.entity_status.low_power
 local STATUS_FROZEN = defines.entity_status.frozen
+local CONTROLLER_EDITOR = defines.controllers.editor
 
--- Reusable arithmetic-combinator parameter buffer (all 4 fields rewritten on every sync_output call).
+-- Reusable arithmetic-combinator parameter buffer (every varying field is rewritten on each write_shell call).
 local PARAMS_BUF = {
   first_constant = 0,
+  first_signal_networks = nil,
   second_constant = 0,
   operation = "+",
   output_signal = nil,
 }
+
+-- The engine records an undo entry for pasted settings only if the two shells differ. Sequencers with the same
+-- output signal and active step have identical shells, so Ctrl+Z would skip the paste and revert something older.
+-- Marking a shell changes the wire selection of its unused first signal: a difference that never affects output.
+local SHELL_MARK = { red = false, green = false }
+
+-- Undo and redo actions that carry a program, and the tag that holds it.
+local UNDO_TAGS = {
+  -- The engine hands this tag to the ghost or entity it brings back, so it uses the same key as blueprint tags.
+  ["removed-entity"] = "step_sequencer",
+  -- The program to put back when the action is reversed.
+  ["copy-entity-settings"] = "step_sequencer_previous",
+}
+-- How many recent undo items to search for queued programs. The newest item almost always has them all; more can pile
+-- up only while the map editor is paused and no tick runs.
+local MAX_UNDO_ITEMS = 20
 
 -- Optional hooks registered by GUI module (Milestone 4).
 M.on_entity_unregistered = nil
@@ -110,13 +128,16 @@ function M.ensure_storage()
   storage.pos_index = storage.pos_index or {}
 end
 
+local function format_pos_key(surface_index, pos)
+  return tostring(surface_index) .. ":" .. tostring(pos.x) .. ":" .. tostring(pos.y)
+end
+
 local function make_pos_key(entity)
   local pos = entity.position
   if not pos then
     return nil
   end
-  local surf = entity.surface_index or (entity.surface and entity.surface.index) or 1
-  return tostring(surf) .. ":" .. tostring(pos.x) .. ":" .. tostring(pos.y)
+  return format_pos_key(entity.surface_index or (entity.surface and entity.surface.index) or 1, pos)
 end
 
 local function reindex_entry(entry)
@@ -134,24 +155,21 @@ local function reindex_entry(entry)
   end
 end
 
---- Writes the arithmetic-combinator shell output only when dirty or forced.
+--- Writes `0 + current_step -> output_signal` to the arithmetic-combinator shell.
 ---@param entry table
----@param force boolean|nil
----@param is_powered boolean|nil
-function M.sync_output(entry, force, is_powered)
-  if not force and entry.last_emitted_step == entry.current_step then
-    return
-  end
+---@param mark table|nil  SHELL_MARK, or nil for the normal shell
+---@return boolean written
+local function write_shell(entry, mark)
   local entity = entry.entity
   if not (entity and entity.valid) then
-    return
+    return false
   end
   local control = entry.control
   if not (control and control.valid) then
     control = entity.get_or_create_control_behavior()
     entry.control = control
     if not (control and control.valid) then
-      return
+      return false
     end
   end
 
@@ -163,9 +181,23 @@ function M.sync_output(entry, force, is_powered)
     PARAMS_BUF.second_constant = 0
     PARAMS_BUF.output_signal = nil
   end
+  PARAMS_BUF.first_signal_networks = mark
   control.parameters = PARAMS_BUF
-  entry.last_emitted_step = entry.current_step
-  led_sync(entry, force, is_powered)
+  return true
+end
+
+--- Writes the arithmetic-combinator shell output only when dirty or forced.
+---@param entry table
+---@param force boolean|nil
+---@param is_powered boolean|nil
+function M.sync_output(entry, force, is_powered)
+  if not force and entry.last_emitted_step == entry.current_step then
+    return
+  end
+  if write_shell(entry) then
+    entry.last_emitted_step = entry.current_step
+    led_sync(entry, force, is_powered)
+  end
 end
 
 --- Returns the runtime entry for a unit_number, if registered.
@@ -322,10 +354,11 @@ end
 --- Hot-path tick handler: iterates only active interval sub-buckets.
 ---@param event EventData.on_tick
 function M.on_tick(event)
-  local pending_undo = storage.pending_undo_tags
-  if pending_undo then
-    storage.pending_undo_tags = nil
-    M.flush_pending_undo_tags(pending_undo)
+  if storage.pending_undo_tags then
+    M.flush_undo_tags()
+  end
+  if storage.shells_marked then
+    M.restore_marked_shells()
   end
 
   local sequencers = storage.sequencers
@@ -474,105 +507,154 @@ function M.on_post_entity_died(event)
   end
 end
 
+local function is_sequencer_or_ghost(entity)
+  return entity.name == ENTITY_NAME or (entity.type == "entity-ghost" and entity.ghost_name == ENTITY_NAME)
+end
+
+--- Returns a sanitized copy of the program held by a live sequencer or a sequencer ghost.
+local function read_program(entity)
+  local raw
+  if entity.name == ENTITY_NAME then
+    local entry = M.get_entry(entity.unit_number)
+    raw = entry and entry.config
+  else
+    local tags = entity.tags
+    raw = tags and tags.step_sequencer
+  end
+  return config_lib.serialize_for_blueprint(raw, M.is_valid_signal)
+end
+
+--- Queues a program for the undo or redo action the engine records for this entity. The engine adds the action
+--- only after the current event returns, so attach_undo_tags has to add the tag later.
+local function queue_program(player_index, entity, action_type, program)
+  if not player_index then
+    return
+  end
+  local pending = storage.pending_undo_tags or {}
+  storage.pending_undo_tags = pending
+  local queue = pending[player_index] or {}
+  pending[player_index] = queue
+  local key = action_type .. ":" .. make_pos_key(entity)
+  local programs = queue[key] or {}
+  queue[key] = programs
+  programs[#programs + 1] = program
+end
+
+--- Removes and returns the newest program queued for an undo or redo action, if there is one.
+local function take_queued_program(player_index, act)
+  local queue = storage.pending_undo_tags and storage.pending_undo_tags[player_index]
+  if not (queue and act.target and act.target.name == ENTITY_NAME) then
+    return nil
+  end
+  local key = act.type .. ":" .. format_pos_key(act.surface_index, act.target.position)
+  local programs = queue[key]
+  if not programs then
+    return nil
+  end
+  if #programs == 1 then
+    queue[key] = nil
+  end
+  return table.remove(programs)
+end
+
+--- Attaches a player's queued programs to the newest items on their undo or redo stack. Reading an item copies
+--- every action in it, so each item is read at most once however many sequencers it covers.
+---@param player_index integer
+---@param is_redo boolean
+---@param max_items integer
+local function attach_undo_tags(player_index, is_redo, max_items)
+  local queue = storage.pending_undo_tags and storage.pending_undo_tags[player_index]
+  local player = queue and game.get_player(player_index)
+  if not player then
+    return
+  end
+  local stack = player.undo_redo_stack
+  local get_item = is_redo and stack.get_redo_item or stack.get_undo_item
+  local set_tag = is_redo and stack.set_redo_tag or stack.set_undo_tag
+  local item_count = is_redo and stack.get_redo_item_count() or stack.get_undo_item_count()
+  for item_index = 1, math.min(item_count, max_items) do
+    if not next(queue) then
+      return
+    end
+    local actions = get_item(item_index)
+    for action_index = 1, #actions do
+      local act = actions[action_index]
+      local tag_key = UNDO_TAGS[act.type]
+      if tag_key and not (act.tags and act.tags[tag_key]) then
+        local program = take_queued_program(player_index, act)
+        if program then
+          set_tag(item_index, action_index, tag_key, program)
+        end
+      end
+    end
+  end
+end
+
+--- Attaches every queued program to its player's undo stack, then drops those the engine recorded no action for.
+function M.flush_undo_tags()
+  for player_index in pairs(storage.pending_undo_tags) do
+    attach_undo_tags(player_index, false, MAX_UNDO_ITEMS)
+  end
+  storage.pending_undo_tags = nil
+end
+
+--- Replaces the program of a live sequencer or sequencer ghost, queueing the old one so the change can be reversed.
+local function replace_program(player_index, entity, program)
+  queue_program(player_index, entity, "copy-entity-settings", read_program(entity))
+  if entity.name == ENTITY_NAME then
+    local entry = M.get_entry(entity.unit_number)
+    if entry then
+      M.apply_config(entry, program, false)
+    else
+      M.register_entity(entity, program, nil)
+    end
+  else
+    local tags = entity.tags or {}
+    tags.step_sequencer = program
+    entity.tags = tags
+  end
+end
+
+--- Marks every sequencer a blueprint could land on, because the engine compares shells before raising any event for
+--- the individual entities. Restored on the next tick.
+function M.on_pre_build(event)
+  local sequencers = storage.sequencers
+  if not (sequencers and next(sequencers)) then
+    return
+  end
+  local player = game.get_player(event.player_index)
+  if not (player and player.is_cursor_blueprint()) then
+    return
+  end
+  local surface_index = player.surface_index
+  for _, entry in pairs(sequencers) do
+    if entry.entity.valid and entry.entity.surface_index == surface_index then
+      write_shell(entry, SHELL_MARK)
+    end
+  end
+  storage.shells_marked = true
+end
+
+function M.restore_marked_shells()
+  storage.shells_marked = nil
+  for _, entry in pairs(storage.sequencers) do
+    write_shell(entry)
+  end
+end
+
 function M.on_blueprint_settings_pasted(event)
   local entity = event.entity
   if not (entity and entity.valid and entity.name == ENTITY_NAME) then
     return
   end
+  local program = event.tags and event.tags.step_sequencer
   local entry = M.get_entry(entity.unit_number)
-  if not entry then
-    local raw_cfg = event.tags and event.tags.step_sequencer or nil
-    M.register_entity(entity, raw_cfg, nil)
-    return
-  end
-  local raw_cfg = event.tags and event.tags.step_sequencer or nil
-  if raw_cfg then
-    M.apply_config(entry, raw_cfg, false)
+  if program or not entry then
+    replace_program(event.player_index, entity, program)
   else
     -- Engine may have overwritten shell arithmetic parameters; restore live sequencer output & orientation.
     M.sync_output(entry, true)
   end
-end
-
-local function try_tag_undo_action(player_index, action_type, surf_idx, pos_x, pos_y, tag_key, tag_val, max_items)
-  local player = game and game.get_player and game.get_player(player_index)
-  local stack = player and player.valid and player.undo_redo_stack
-  if not (stack and stack.get_undo_item_count) then
-    return false
-  end
-  local count = stack.get_undo_item_count()
-  if count <= 0 then
-    return false
-  end
-  local limit = math.min(count, max_items or 1)
-  for item_idx = 1, limit do
-    local actions = stack.get_undo_item(item_idx)
-    if actions then
-      for idx = #actions, 1, -1 do
-        local act = actions[idx]
-        local target = act.target
-        if act.type == action_type
-          and target
-          and target.name == ENTITY_NAME
-          and act.surface_index == surf_idx
-          and target.position
-          and math.abs(target.position.x - pos_x) < 0.01
-          and math.abs(target.position.y - pos_y) < 0.01
-          and not (act.tags and act.tags[tag_key])
-        then
-          stack.set_undo_tag(item_idx, idx, tag_key, tag_val)
-          return true
-        end
-      end
-    end
-  end
-  return false
-end
-
-function M.flush_pending_undo_tags(pending)
-  for i = 1, #pending do
-    local req = pending[i]
-    try_tag_undo_action(req.player_index, req.action_type, req.surf_idx, req.x, req.y, req.tag_key, req.tag_val, 4)
-  end
-end
-
-local function tag_undo_action(player_index, entity, action_type, tag_key, tag_val)
-  if not (player_index and entity and entity.valid) then
-    return
-  end
-  local pos = entity.position
-  local surf_idx = entity.surface_index or (entity.surface and entity.surface.index)
-  if not (pos and surf_idx) then
-    return
-  end
-  -- Factorio 2.0/2.1 pushes the undo item AFTER on_player_mined_entity / on_entity_settings_pasted
-  -- returns; try immediately first, and if not on the stack yet, flush on the very next tick.
-  if try_tag_undo_action(player_index, action_type, surf_idx, pos.x, pos.y, tag_key, tag_val, 1) then
-    return
-  end
-  M.ensure_storage()
-  local pending = storage.pending_undo_tags
-  if not pending then
-    pending = {}
-    storage.pending_undo_tags = pending
-  end
-  pending[#pending + 1] = {
-    player_index = player_index,
-    action_type = action_type,
-    surf_idx = surf_idx,
-    x = pos.x,
-    y = pos.y,
-    tag_key = tag_key,
-    tag_val = tag_val,
-  }
-end
-
-local function tag_undo_removal(player_index, entity, entry)
-  if not entry then
-    return
-  end
-  local serialized = config_lib.serialize_for_blueprint(entry.config, M.is_valid_signal)
-  tag_undo_action(player_index, entity, "removed-entity", "step_sequencer", serialized)
 end
 
 function M.on_marked_for_deconstruction(event)
@@ -580,9 +662,8 @@ function M.on_marked_for_deconstruction(event)
   if not (entity and entity.valid and entity.name == ENTITY_NAME) then
     return
   end
-  local entry = M.get_entry(entity.unit_number)
-  if entry then
-    tag_undo_removal(event.player_index, entity, entry)
+  if event.player_index and M.get_entry(entity.unit_number) then
+    queue_program(event.player_index, entity, "removed-entity", read_program(entity))
   end
 end
 
@@ -591,8 +672,10 @@ function M.on_destroyed(event)
   if entity and entity.valid and entity.name == ENTITY_NAME then
     local entry = M.get_entry(entity.unit_number)
     if entry then
-      if event.player_index then
-        tag_undo_removal(event.player_index, entity, entry)
+      local program = read_program(entity)
+      -- Mining an entity that is already marked for deconstruction adds nothing to the undo stack.
+      if event.player_index and not entity.to_be_deconstructed() then
+        queue_program(event.player_index, entity, "removed-entity", program)
       end
       -- Same-tick stash for fast-replace / quality upgrades that raise mined before on_built.
       local pos_key = entry.pos_key or make_pos_key(entity)
@@ -607,7 +690,7 @@ function M.on_destroyed(event)
         end
         storage.pending_replace[pos_key] = {
           tick = cur_tick,
-          config = config_lib.serialize_for_blueprint(entry.config, M.is_valid_signal),
+          config = program,
           current_step = entry.current_step,
           elapsed_ticks = entry.elapsed_ticks,
         }
@@ -617,78 +700,62 @@ function M.on_destroyed(event)
   end
 end
 
-local function handle_undo_or_redo(event, is_redo)
-  local actions = event.actions
-  if not actions then
-    return
+--- Instant removal in the map editor raises only script_raised_destroy, without a player, but still lands on that
+--- player's undo stack. Offer the program to every editor player; only a matching undo action takes it.
+function M.on_script_raised_destroy(event)
+  local entity = event.entity
+  if entity and entity.valid and M.get_entry(entity.unit_number) then
+    local players = game.connected_players
+    for i = 1, #players do
+      if players[i].controller_type == CONTROLLER_EDITOR then
+        queue_program(players[i].index, entity, "removed-entity", read_program(entity))
+      end
+    end
   end
+  M.on_destroyed(event)
+end
+
+--- Puts programs back when pasted settings are undone or redone, then saves the replaced programs on the opposite
+--- stack, which already holds the inverse actions but none of their tags. Removed sequencers need nothing here:
+--- the engine restores them with the tags of their undo action.
+---@param event table
+---@param is_redo boolean
+local function reverse_pastes(event, is_redo)
+  local actions = event.actions
   for i = 1, #actions do
     local act = actions[i]
-    local target = act.target
-    local surf = act.surface_index and game and game.surfaces and game.surfaces[act.surface_index]
-    if surf and target and target.name == ENTITY_NAME and target.position then
-      if act.type == "removed-entity" and act.tags and act.tags.step_sequencer then
-        local serialized = config_lib.serialize_for_blueprint(act.tags.step_sequencer, M.is_valid_signal)
-        local ghosts = surf.find_entities_filtered({
-          name = "entity-ghost",
-          ghost_name = ENTITY_NAME,
-          position = target.position,
-          radius = 0.2,
-        })
-        if #ghosts > 0 then
-          for g = 1, #ghosts do
-            local ghost = ghosts[g]
-            if ghost.valid then
-              local gtags = ghost.tags or {}
-              gtags.step_sequencer = serialized
-              ghost.tags = gtags
-            end
-          end
-        else
-          -- Editor / instant-build undo revives a live entity directly without leaving a ghost.
-          local entities = surf.find_entities_filtered({
-            name = ENTITY_NAME,
-            position = target.position,
-            radius = 0.2,
-          })
-          for e = 1, #entities do
-            local ent = entities[e]
-            local entry = ent.valid and M.get_entry(ent.unit_number)
-            if entry then
-              M.apply_config(entry, serialized, false)
-            end
-          end
-        end
-      elseif act.type == "copy-entity-settings" then
-        local entities = surf.find_entities_filtered({
-          name = ENTITY_NAME,
-          position = target.position,
-          radius = 0.2,
-        })
-        local paste_tag = act.tags and act.tags.step_sequencer_paste
-        local target_cfg = paste_tag and (is_redo and paste_tag.after or paste_tag.before) or nil
-        for e = 1, #entities do
-          local ent = entities[e]
-          local entry = ent.valid and M.get_entry(ent.unit_number)
-          if entry then
-            if target_cfg then
-              M.apply_config(entry, target_cfg, false)
-            else
-              M.sync_output(entry, true)
-            end
+    if act.type == "copy-entity-settings" and act.target.name == ENTITY_NAME then
+      -- While the map editor is paused, no tick has attached the tag yet: the program is still queued.
+      local program = act.tags and act.tags[UNDO_TAGS[act.type]] or take_queued_program(event.player_index, act)
+      local surface = game.surfaces[act.surface_index]
+      local found = surface and surface.find_entities_filtered({
+        name = { ENTITY_NAME, "entity-ghost" },
+        position = act.target.position,
+        radius = 0.2,
+      }) or {}
+      for e = 1, #found do
+        local entity = found[e]
+        if is_sequencer_or_ghost(entity) then
+          local entry = M.get_entry(entity.unit_number)
+          if program then
+            replace_program(event.player_index, entity, program)
+          elseif entry then
+            -- No saved program to put back, but the engine restored an outdated shell.
+            M.sync_output(entry, true)
           end
         end
       end
     end
   end
+  attach_undo_tags(event.player_index, not is_redo, 1)
 end
 
 function M.on_undo_applied(event)
-  handle_undo_or_redo(event, false)
+  reverse_pastes(event, false)
 end
 
 function M.on_redo_applied(event)
-  handle_undo_or_redo(event, true)
+  reverse_pastes(event, true)
 end
 
 function M.on_object_destroyed(event)
@@ -699,7 +766,12 @@ function M.on_object_destroyed(event)
   local unit_number = storage.destroy_registrations[reg_num]
   if unit_number then
     storage.destroy_registrations[reg_num] = nil
-    M.unregister_unit_number(unit_number)
+    -- A sequencer revived in the tick it died reuses its unit_number, and this event arrives after the revival:
+    -- the entry may already belong to the live successor.
+    local entry = M.get_entry(unit_number)
+    if entry and not entry.entity.valid then
+      M.unregister_unit_number(unit_number)
+    end
   end
 end
 
@@ -758,17 +830,13 @@ function M.on_player_setup_blueprint(event)
   end
 end
 
-local function is_sequencer_or_ghost(entity)
-  return entity.name == ENTITY_NAME or (entity.type == "entity-ghost" and entity.ghost_name == ENTITY_NAME)
-end
-
 function M.on_pre_entity_settings_pasted(event)
   local src = event.source
   local dst = event.destination
-  if not (src and src.valid and dst and dst.valid) then
+  if not (src and src.valid and dst and dst.valid and is_sequencer_or_ghost(src)) then
     return
   end
-  if is_sequencer_or_ghost(src) and not is_sequencer_or_ghost(dst) then
+  if not is_sequencer_or_ghost(dst) then
     M.ensure_storage()
     local cb = dst.get_control_behavior and dst.get_control_behavior()
     local params = cb and cb.valid and cb.parameters or nil
@@ -777,6 +845,20 @@ function M.on_pre_entity_settings_pasted(event)
       params = params,
       description = dst.combinator_description,
     }
+    return
+  end
+  if storage.shells_marked then
+    -- Still marked by a blueprint placed while the map editor is paused: the source would look the same again.
+    M.restore_marked_shells()
+  end
+  local entry = M.get_entry(dst.unit_number)
+  if entry then
+    write_shell(entry, SHELL_MARK)
+  else
+    local control = dst.get_or_create_control_behavior()
+    local params = control.parameters
+    params.first_signal_networks = SHELL_MARK
+    control.parameters = params
   end
 end
 
@@ -803,60 +885,21 @@ function M.on_entity_settings_pasted(event)
     end
   end
 
-  local dst_is_live = dst.name == ENTITY_NAME
-  local dst_is_ghost = dst.type == "entity-ghost" and dst.ghost_name == ENTITY_NAME
-  if not dst_is_live and not dst_is_ghost then
+  if not is_sequencer_or_ghost(dst) then
     return
   end
 
-  local raw_cfg
-  if src.name == ENTITY_NAME then
-    local src_entry = M.get_entry(src.unit_number)
-    if not src_entry then
-      if dst_is_live then
-        local dst_entry = M.get_entry(dst.unit_number)
-        if dst_entry then
-          M.sync_output(dst_entry, true)
-        end
-      end
-      return
-    end
-    raw_cfg = src_entry.config
-  elseif src.type == "entity-ghost" and src.ghost_name == ENTITY_NAME then
-    local src_tags = src.tags
-    raw_cfg = src_tags and src_tags.step_sequencer or nil
-  else
-    -- Source is another arithmetic-combinator type (e.g. vanilla arithmetic combinator): engine overwrote
-    -- our shell's arithmetic parameters, so force-restore our live sequencer output immediately!
-    if dst_is_live then
-      local dst_entry = M.get_entry(dst.unit_number)
-      if dst_entry then
-        M.sync_output(dst_entry, true)
-      end
-    end
+  local src_is_untracked = src.name == ENTITY_NAME and not M.get_entry(src.unit_number)
+  if is_sequencer_or_ghost(src) and not src_is_untracked then
+    replace_program(event.player_index, dst, read_program(src))
     return
   end
 
-  local serialized = config_lib.serialize_for_blueprint(raw_cfg, M.is_valid_signal)
-
-  if dst_is_live then
-    local dst_entry = M.get_entry(dst.unit_number)
-    if not dst_entry then
-      M.register_entity(dst, serialized, nil)
-      return
-    end
-    local prev_cfg = config_lib.serialize_for_blueprint(dst_entry.config, M.is_valid_signal)
-    if event.player_index then
-      tag_undo_action(event.player_index, dst, "copy-entity-settings", "step_sequencer_paste", {
-        before = prev_cfg,
-        after = serialized,
-      })
-    end
-    M.apply_config(dst_entry, serialized, false)
-  else
-    local tags = dst.tags or {}
-    tags.step_sequencer = serialized
-    dst.tags = tags
+  -- Source holds no program (e.g. a vanilla arithmetic combinator), but the engine overwrote our shell's
+  -- arithmetic parameters, so force-restore our live sequencer output immediately!
+  local dst_entry = M.get_entry(dst.unit_number)
+  if dst_entry then
+    M.sync_output(dst_entry, true)
   end
 end
 

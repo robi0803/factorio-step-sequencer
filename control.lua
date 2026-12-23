@@ -16,6 +16,7 @@ script.on_event(defines.events.on_tick, function(event)
   gui.on_tick(event)
 end)
 
+script.on_event(defines.events.on_pre_build, runtime.on_pre_build)
 script.on_event(defines.events.on_built_entity, runtime.on_built, ENTITY_FILTER)
 script.on_event(defines.events.on_robot_built_entity, runtime.on_built, ENTITY_FILTER)
 script.on_event(defines.events.on_space_platform_built_entity, runtime.on_built, ENTITY_FILTER)
@@ -28,7 +29,7 @@ script.on_event(defines.events.on_space_platform_mined_entity, runtime.on_destro
 script.on_event(defines.events.on_marked_for_deconstruction, runtime.on_marked_for_deconstruction, ENTITY_FILTER)
 script.on_event(defines.events.on_entity_died, runtime.on_entity_died, ENTITY_FILTER)
 script.on_event(defines.events.on_post_entity_died, runtime.on_post_entity_died, ARITH_TYPE_FILTER)
-script.on_event(defines.events.script_raised_destroy, runtime.on_destroyed, ENTITY_FILTER)
+script.on_event(defines.events.script_raised_destroy, runtime.on_script_raised_destroy, ENTITY_FILTER)
 script.on_event(defines.events.on_object_destroyed, runtime.on_object_destroyed)
 
 script.on_event(defines.events.on_player_setup_blueprint, runtime.on_player_setup_blueprint)

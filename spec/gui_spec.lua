@@ -135,6 +135,7 @@ describe("scripts.gui", function()
         combinator_output_red = 3,
         combinator_output_green = 4,
       },
+      controllers = { character = 1, editor = 4 },
       entity_status = { working = 1, no_power = 2, low_power = 14, frozen = 29 },
       direction = { north = 0, east = 4, south = 8, west = 12 },
     }

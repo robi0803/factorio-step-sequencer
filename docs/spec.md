@@ -88,12 +88,9 @@ The **Step Sequencer** mod introduces a single hardware-inspired circuit entity�
   - Special virtual signals (`signal-each`, `signal-anything`, `signal-everything`) rejected safely across sanitizer, runtime, and GUI.
 - **Persistence & Multiplayer:**
   - Blueprints (live, unbuilt ghosts, and stamped over existing live sequencers via `on_blueprint_settings_pasted`) isolated by value, starting fresh at Step `1` (or `0` if empty), surviving robot/space-platform revival, death ghosts (`on_post_entity_died`), quality fast-replace upgrades, Shift-Right/Left copy-paste (including safe recovery after pasting from a vanilla arithmetic combinator), `Ctrl+Z`/`Ctrl+Y` undo/redo, `script_raised_teleported` (e.g., Even Pickier Dollies), and `on_entity_cloned`.
+  - **Undo & Redo:** Undoing a settings paste, or a blueprint placed over a sequencer, puts the previous program back starting at Step `1`; redo reapplies the one it replaced. Undoing a removal brings the sequencer back with its program (as a ghost, except in the map editor). Undoing a deconstruction mark leaves a running sequence untouched. All of this also works in the map editor, including while it is paused.
+  - **Undo on Ghosts (v1 limitation):** Undoing a blueprint placed over an unbuilt sequencer ghost keeps the new program.
   - **Blueprint Parameterization (v1 limitation):** Factorio's blueprint parameter substitution cannot see signals stored inside custom `tags.step_sequencer`; stamping parameterized blueprints works cleanly without errors, while sequencer signals remain literal.
   - Save/load preserves `current_step` and `elapsed_ticks`; removed modded signals sanitized safely without crashing.
   - Factorio heavy-mode desync check passes.
-- **Performance:** 500 active sequencers (mix of `1t` and `15t–60t`) run `< 0.5 ms/tick` in `show-time-usage` with no GC spikes.
-
-## 7. Open Questions (Pre-Implementation)
-
-- **Time Input Widget Format:** Structured value + unit dropdown (`[ 5 ] [ s v ]`) vs. parsed shorthand text input (`5s`, `2m`).
-- **Mixed Live/Ghost Blueprint Selection:** Confirmed requirement — `on_player_setup_blueprint` must skip overwriting `tags.step_sequencer` on unbuilt ghost entities.
+- **Performance:** 500 active sequencers (mix of `1t` and `15t–60t`) run `< 0.5 ms/tick` in `show-time-usage` with no GC spikes. Marking 8,000 entities and 100 sequencers for deconstruction at once keeps script time below 250 ms.

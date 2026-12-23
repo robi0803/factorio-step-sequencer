@@ -29,7 +29,12 @@ describe("scripts.runtime", function()
       __index = control,
       __newindex = function(_, k, v)
         if k == "parameters" then
-          control.parameters = v
+          -- The engine copies parameters on write, so a reused buffer must not alias earlier reads.
+          local copy = {}
+          for pk, pv in pairs(v) do
+            copy[pk] = pv
+          end
+          control.parameters = copy
           control.param_writes = control.param_writes + 1
         else
           control[k] = v
@@ -58,6 +63,10 @@ describe("scripts.runtime", function()
 
     function entity.is_connected_to_electric_network()
       return entity.connected
+    end
+
+    function entity.to_be_deconstructed()
+      return entity.marked_for_deconstruction or false
     end
 
     function entity.get_or_create_control_behavior()
@@ -106,6 +115,7 @@ describe("scripts.runtime", function()
         combinator_output_red = 3,
         combinator_output_green = 4,
       },
+      controllers = { character = 1, editor = 4 },
       entity_status = {
         working = 1,
         no_power = 2,
@@ -426,11 +436,32 @@ describe("scripts.runtime", function()
       local led_obj = entry.led_render_id
       local screen_obj = entry.screen_render_id
 
+      entity.valid = false
       runtime.on_object_destroyed({ registration_number = reg_num })
       assert.is_nil(runtime.get_entry(51))
       assert.are.equal(51, unregistered_id)
       assert.is_false(led_obj.valid)
       assert.is_false(screen_obj.valid)
+    end)
+
+    it("keeps a sequencer revived in the tick it died, which reuses the old unit_number", function()
+      local runtime = require("scripts.runtime")
+      local program = { schema_version = 1, steps = { { label = "Survivor" } } }
+      local original = make_mock_entity(52)
+      runtime.register_entity(original, program)
+      local original_reg_num = next_reg_num
+
+      runtime.on_entity_died({ entity = original })
+      original.valid = false
+      local revived = make_mock_entity(52)
+      runtime.on_built({ entity = revived, tags = { step_sequencer = program } })
+
+      -- The engine reports the original's destruction only at the end of the tick.
+      runtime.on_object_destroyed({ registration_number = original_reg_num })
+      local entry = runtime.get_entry(52)
+      assert.is_not_nil(entry)
+      assert.are.equal(revived, entry.entity)
+      assert.are.equal("Survivor", entry.config.steps[1].label)
     end)
 
     it("preserves config on death ghost, vanilla arithmetic paste, blueprint-over, and quality upgrade", function()
@@ -637,65 +668,6 @@ describe("scripts.runtime", function()
       assert.is_true(runtime.is_valid_signal({ name = "iron-plate" }))
     end)
 
-    it("restores previous and pasted configs across copy-entity-settings undo and redo", function()
-      local runtime = require("scripts.runtime")
-      local seq_a = make_mock_entity(66, { position = { x = 1, y = 1 } })
-      local seq_b = make_mock_entity(67, { position = { x = 2, y = 2 } })
-      runtime.register_entity(seq_a, { schema_version = 1, scan_interval = 15, steps = { { label = "FromA" } } })
-      local entry_b = runtime.register_entity(seq_b, {
-        schema_version = 1,
-        scan_interval = 30,
-        steps = { { label = "OrigB1" }, { label = "OrigB2" } },
-      })
-
-      local undo_actions = {
-        {
-          type = "copy-entity-settings",
-          surface_index = 1,
-          target = { name = "step-sequencer", position = { x = 2, y = 2 } },
-          tags = {},
-        },
-      }
-      _G.game = {
-        surfaces = {
-          [1] = {
-            find_entities_filtered = function()
-              return { seq_b }
-            end,
-          },
-        },
-        get_player = function()
-          return {
-            valid = true,
-            undo_redo_stack = {
-              get_undo_item_count = function() return 1 end,
-              get_undo_item = function() return undo_actions end,
-              set_undo_tag = function(_, idx, key, val)
-                undo_actions[idx].tags[key] = val
-              end,
-            },
-          }
-        end,
-      }
-
-      -- Paste A -> B
-      runtime.on_entity_settings_pasted({ player_index = 1, source = seq_a, destination = seq_b })
-      assert.are.equal("FromA", entry_b.config.steps[1].label)
-      assert.are.equal(15, entry_b.config.scan_interval)
-
-      -- Undo restores B's original 2-step config & interval
-      runtime.on_undo_applied({ actions = undo_actions })
-      assert.are.equal(2, #entry_b.config.steps)
-      assert.are.equal("OrigB1", entry_b.config.steps[1].label)
-      assert.are.equal(30, entry_b.config.scan_interval)
-
-      -- Redo re-applies A's config
-      runtime.on_redo_applied({ actions = undo_actions })
-      assert.are.equal(1, #entry_b.config.steps)
-      assert.are.equal("FromA", entry_b.config.steps[1].label)
-      assert.are.equal(15, entry_b.config.scan_interval)
-    end)
-
     it("reindexes pos_index on teleport and recovers config on same-tick mined-before-built upgrade", function()
       local runtime = require("scripts.runtime")
       local e1 = make_mock_entity(68, { position = { x = 3, y = 4 } })
@@ -773,75 +745,405 @@ describe("scripts.runtime", function()
       assert.is_not_nil(cursor_written[1])
       assert.are.equal("ClipboardStep", cursor_written[1].val.steps[1].label)
     end)
+  end)
 
-    it("defers undo tagging to the next tick when UndoRedoStack updates after on_player_mined_entity", function()
-      local runtime = require("scripts.runtime")
-      local seq = make_mock_entity(71, { position = { x = 8, y = 9 } })
-      runtime.register_entity(seq, {
-        schema_version = 1,
-        scan_interval = 15,
-        steps = { { label = "Mined1" }, { label = "Mined2" } },
-      })
+  describe("undo and redo", function()
+    local INVERSE = { ["removed-entity"] = "built-entity", ["built-entity"] = "removed-entity" }
+    local world, stack, player
 
-      -- Simulate real Factorio 2.0/2.1: undo stack is still EMPTY during on_player_mined_entity
-      local undo_items = {}
-      local ghost = make_mock_entity(72, {
+    -- Fake LuaUndoRedoStack modelled on observed Factorio 2.1.28 behaviour: an item is pushed only after the
+    -- triggering event returns, the opposite stack already holds the inverse item when on_undo_applied or
+    -- on_redo_applied fires, and tags are not carried from one stack to the other.
+    local function make_stack()
+      local items = { undo = {}, redo = {} }
+      local reads = { undo = 0, redo = 0 }
+      local api = {}
+      for _, kind in ipairs({ "undo", "redo" }) do
+        api["get_" .. kind .. "_item_count"] = function()
+          return #items[kind]
+        end
+        api["get_" .. kind .. "_item"] = function(item_index)
+          reads[kind] = reads[kind] + 1
+          return items[kind][item_index]
+        end
+        api["set_" .. kind .. "_tag"] = function(item_index, action_index, key, value)
+          local act = items[kind][item_index][action_index]
+          act.tags = act.tags or {}
+          act.tags[key] = value
+        end
+      end
+      return { api = api, items = items, reads = reads }
+    end
+
+    local function action(action_type, entity)
+      return {
+        type = action_type,
+        surface_index = 1,
+        target = { name = "step-sequencer", position = { x = entity.position.x, y = entity.position.y } },
+      }
+    end
+
+    local function push(actions)
+      table.insert(stack.items.undo, 1, actions)
+    end
+
+    -- Applies the top item of one stack the way the engine does. raise_events stands in for the entity events
+    -- the engine raises before on_undo_applied / on_redo_applied.
+    local function apply(from, to, handler, raise_events)
+      local actions = table.remove(stack.items[from], 1)
+      local inverse = {}
+      for i, act in ipairs(actions) do
+        inverse[i] = {
+          type = INVERSE[act.type] or act.type,
+          surface_index = act.surface_index,
+          target = act.target,
+        }
+      end
+      table.insert(stack.items[to], 1, inverse)
+      if raise_events then
+        raise_events()
+      end
+      handler({ player_index = 1, actions = actions })
+    end
+
+    local function undo(runtime, raise_events)
+      apply("undo", "redo", runtime.on_undo_applied, raise_events)
+    end
+
+    local function redo(runtime, raise_events)
+      apply("redo", "undo", runtime.on_redo_applied, raise_events)
+    end
+
+    local function program(first_label, step_count)
+      local steps = { { label = first_label } }
+      for i = 2, step_count do
+        steps[i] = { label = "Step " .. i }
+      end
+      return { schema_version = 1, output_signal = { type = "virtual", name = "signal-S" }, steps = steps }
+    end
+
+    local function make_ghost(unit_number, opts)
+      return make_mock_entity(unit_number, {
         name = "entity-ghost",
         type = "entity-ghost",
         ghost_name = "step-sequencer",
-        position = { x = 8, y = 9 },
-        tags = {},
+        position = opts.position,
+        tags = opts.tags,
       })
+    end
+
+    before_each(function()
+      world = {}
+      stack = make_stack()
+      player = {
+        valid = true,
+        index = 1,
+        surface_index = 1,
+        controller_type = 1,
+        undo_redo_stack = stack.api,
+        cursor_is_blueprint = false,
+      }
+      player.is_cursor_blueprint = function()
+        return player.cursor_is_blueprint
+      end
       _G.game = {
-        tick = 10,
+        connected_players = { player },
+        get_player = function()
+          return player
+        end,
         surfaces = {
           [1] = {
             find_entities_filtered = function(filter)
-              if filter.name == "entity-ghost" then
-                return { ghost }
+              local names = type(filter.name) == "table" and filter.name or { filter.name }
+              local found = {}
+              for _, entity in ipairs(world) do
+                local dx = entity.position.x - filter.position.x
+                local dy = entity.position.y - filter.position.y
+                for _, name in ipairs(names) do
+                  if entity.name == name and dx * dx + dy * dy <= filter.radius * filter.radius then
+                    found[#found + 1] = entity
+                  end
+                end
               end
-              return {}
+              return found
             end,
           },
         },
-        get_player = function()
-          return {
-            valid = true,
-            undo_redo_stack = {
-              get_undo_item_count = function() return #undo_items end,
-              get_undo_item = function(item_idx) return undo_items[item_idx] end,
-              set_undo_tag = function(item_idx, action_idx, key, val)
-                undo_items[item_idx][action_idx].tags[key] = val
-              end,
-            },
-          }
-        end,
       }
+    end)
+
+    it("saves a mined program on the undo item once the engine has pushed it", function()
+      local runtime = require("scripts.runtime")
+      local seq = make_mock_entity(80, { position = { x = 8.5, y = 9 } })
+      runtime.register_entity(seq, program("Mined", 2))
 
       runtime.on_destroyed({ entity = seq, player_index = 1, tick = 10 })
-      assert.is_not_nil(_G.storage.pending_undo_tags)
+      push({ action("removed-entity", seq) })
+      runtime.on_tick({ tick = 11 })
 
-      -- Engine finishes pushing the removed-entity undo item after the event returns
-      undo_items[1] = {
-        {
+      assert.are.equal("Mined", stack.items.undo[1][1].tags.step_sequencer.steps[1].label)
+      assert.is_nil(_G.storage.pending_undo_tags)
+    end)
+
+    it("queues nothing for a hand-mined sequencer that was already marked", function()
+      -- The engine records only the mark, so a second request would search older undo items for nothing.
+      local runtime = require("scripts.runtime")
+      local seq = make_mock_entity(94)
+      runtime.register_entity(seq, program("Marked", 2))
+
+      runtime.on_marked_for_deconstruction({ entity = seq, player_index = 1 })
+      push({ action("removed-entity", seq) })
+      runtime.on_tick({ tick = 1 })
+      seq.marked_for_deconstruction = true
+      runtime.on_destroyed({ entity = seq, player_index = 1, tick = 2 })
+
+      assert.is_nil(_G.storage.pending_undo_tags)
+      assert.are.equal("Marked", stack.items.undo[1][1].tags.step_sequencer.steps[1].label)
+    end)
+
+    it("leaves a running sequencer alone when its deconstruction mark is undone", function()
+      local runtime = require("scripts.runtime")
+      local seq = make_mock_entity(81)
+      world[1] = seq
+      local entry = runtime.register_entity(seq, program("Run", 3))
+      entry.current_step = 2
+      entry.elapsed_ticks = 40
+
+      runtime.on_marked_for_deconstruction({ entity = seq, player_index = 1 })
+      push({ action("removed-entity", seq) })
+      runtime.on_tick({ tick = 1 })
+      local elapsed = entry.elapsed_ticks
+      undo(runtime)
+
+      assert.are.equal(2, entry.current_step)
+      assert.are.equal(elapsed, entry.elapsed_ticks)
+    end)
+
+    it("reads each undo item once when many sequencers are marked together", function()
+      local runtime = require("scripts.runtime")
+      local actions = {}
+      for i = 1, 100 do
+        local seq = make_mock_entity(1000 + i)
+        runtime.register_entity(seq, program("Bulk " .. i, 1))
+        runtime.on_marked_for_deconstruction({ entity = seq, player_index = 1 })
+        actions[#actions + 1] = action("removed-entity", seq)
+        actions[#actions + 1] = {
           type = "removed-entity",
           surface_index = 1,
-          target = { name = "step-sequencer", position = { x = 8, y = 9 } },
-          tags = {},
-        },
-      }
+          target = { name = "stone-wall", position = { x = 1000 + i, y = 50 } },
+        }
+      end
+      assert.are.equal(0, stack.reads.undo)
+      push(actions)
+      runtime.on_tick({ tick = 1 })
 
-      -- Next tick flushes the pending tag onto the undo stack
-      runtime.on_tick({ tick = 11 })
+      assert.are.equal(1, stack.reads.undo)
+      for i = 1, 100 do
+        assert.are.equal("Bulk " .. i, actions[2 * i - 1].tags.step_sequencer.steps[1].label)
+        assert.is_nil(actions[2 * i].tags)
+      end
+    end)
+
+    it("restores the old program when a blueprint placed over it is undone, and reapplies it on redo", function()
+      local runtime = require("scripts.runtime")
+      local seq = make_mock_entity(82)
+      world[1] = seq
+      local entry = runtime.register_entity(seq, program("Old", 2))
+
+      runtime.on_blueprint_settings_pasted({
+        entity = seq,
+        player_index = 1,
+        tags = { step_sequencer = program("Stamped", 3) },
+      })
+      push({ action("copy-entity-settings", seq) })
+      runtime.on_tick({ tick = 1 })
+      assert.are.equal("Stamped", entry.config.steps[1].label)
+
+      undo(runtime)
+      assert.are.equal("Old", entry.config.steps[1].label)
+      assert.are.equal(2, #entry.config.steps)
+      redo(runtime)
+      assert.are.equal("Stamped", entry.config.steps[1].label)
+    end)
+
+    it("swaps programs through repeated undo and redo of a paste, keeping later edits", function()
+      local runtime = require("scripts.runtime")
+      local src = make_mock_entity(83)
+      local dst = make_mock_entity(84)
+      world[1], world[2] = src, dst
+      runtime.register_entity(src, program("Source", 3))
+      local entry = runtime.register_entity(dst, program("Original", 2))
+
+      runtime.on_entity_settings_pasted({ player_index = 1, source = src, destination = dst })
+      push({ action("copy-entity-settings", dst) })
+      runtime.on_tick({ tick = 1 })
+      entry.config.steps[1].label = "Edited"
+
+      for _ = 1, 2 do
+        undo(runtime)
+        assert.are.equal("Original", entry.config.steps[1].label)
+        redo(runtime)
+        assert.are.equal("Edited", entry.config.steps[1].label)
+      end
+      assert.are.equal("Source", runtime.get_entry(83).config.steps[1].label)
+    end)
+
+    it("reverses pastes while the map editor is paused, when no tick runs to attach the tags", function()
+      local runtime = require("scripts.runtime")
+      local first, second, dst = make_mock_entity(95), make_mock_entity(96), make_mock_entity(97)
+      world[1], world[2], world[3] = first, second, dst
+      runtime.register_entity(first, program("First", 2))
+      runtime.register_entity(second, program("Second", 2))
+      local entry = runtime.register_entity(dst, program("Original", 2))
+      local function label()
+        return entry.config.steps[1].label
+      end
+
+      for _, src in ipairs({ first, second }) do
+        runtime.on_entity_settings_pasted({ player_index = 1, source = src, destination = dst })
+        push({ action("copy-entity-settings", dst) })
+      end
+      undo(runtime)
+      assert.are.equal("First", label())
+      redo(runtime)
+      assert.are.equal("Second", label())
+      undo(runtime)
+      undo(runtime)
+      assert.are.equal("Original", label())
+      redo(runtime)
+      assert.are.equal("First", label())
+      runtime.on_tick({ tick = 1 })
+      redo(runtime)
+      assert.are.equal("Second", label())
+    end)
+
+    it("saves the right program on each undo item when several changes share a tick", function()
+      local runtime = require("scripts.runtime")
+      local first, second, dst = make_mock_entity(98), make_mock_entity(99), make_mock_entity(100)
+      world[1], world[2], world[3] = first, second, dst
+      runtime.register_entity(first, program("First", 2))
+      runtime.register_entity(second, program("Second", 2))
+      local entry = runtime.register_entity(dst, program("Original", 2))
+
+      for _, src in ipairs({ first, second }) do
+        runtime.on_entity_settings_pasted({ player_index = 1, source = src, destination = dst })
+        push({ action("copy-entity-settings", dst) })
+      end
+      runtime.on_tick({ tick = 1 })
+      undo(runtime)
+      assert.are.equal("First", entry.config.steps[1].label)
+      undo(runtime)
+      assert.are.equal("Original", entry.config.steps[1].label)
+    end)
+
+    it("restores a ghost's program when a paste onto it is undone", function()
+      local runtime = require("scripts.runtime")
+      local src = make_mock_entity(85)
+      local ghost = make_ghost(86, { position = { x = 2.5, y = 3 }, tags = { step_sequencer = program("Planned", 2) } })
+      world[1], world[2] = src, ghost
+      runtime.register_entity(src, program("Source", 3))
+
+      runtime.on_entity_settings_pasted({ player_index = 1, source = src, destination = ghost })
+      push({ action("copy-entity-settings", ghost) })
+      runtime.on_tick({ tick = 1 })
+      assert.are.equal("Source", ghost.tags.step_sequencer.steps[1].label)
+
+      undo(runtime)
+      assert.are.equal("Planned", ghost.tags.step_sequencer.steps[1].label)
+      redo(runtime)
+      assert.are.equal("Source", ghost.tags.step_sequencer.steps[1].label)
+    end)
+
+    it("saves the program on the redo item when undoing a build marks the sequencer for removal", function()
+      local runtime = require("scripts.runtime")
+      local seq = make_mock_entity(87)
+      world[1] = seq
+      runtime.register_entity(seq, program("Built", 2))
+      push({ action("built-entity", seq) })
+
+      undo(runtime, function()
+        runtime.on_marked_for_deconstruction({ entity = seq, player_index = 1 })
+      end)
+
+      local redo_action = stack.items.redo[1][1]
+      assert.are.equal("removed-entity", redo_action.type)
+      assert.are.equal("Built", redo_action.tags.step_sequencer.steps[1].label)
+    end)
+
+    it("saves programs removed in the map editor, which raises no player index", function()
+      local runtime = require("scripts.runtime")
+      local seq = make_mock_entity(88)
+      runtime.register_entity(seq, program("Editor", 2))
+
+      player.controller_type = _G.defines.controllers.editor
+      runtime.on_script_raised_destroy({ entity = seq, tick = 5 })
+      push({ action("removed-entity", seq) })
+      runtime.on_tick({ tick = 6 })
+      assert.are.equal("Editor", stack.items.undo[1][1].tags.step_sequencer.steps[1].label)
+      assert.is_nil(runtime.get_entry(88))
+
+      -- Outside the editor, script removals never reach a player's undo stack.
+      local other = make_mock_entity(89)
+      runtime.register_entity(other, program("Script", 1))
+      player.controller_type = _G.defines.controllers.character
+      runtime.on_script_raised_destroy({ entity = other, tick = 7 })
       assert.is_nil(_G.storage.pending_undo_tags)
-      assert.is_not_nil(undo_items[1][1].tags.step_sequencer)
-      assert.are.equal("Mined2", undo_items[1][1].tags.step_sequencer.steps[2].label)
+    end)
 
-      -- Ctrl+Z restores the ghost's step_sequencer tags
-      runtime.on_undo_applied({ actions = undo_items[1] })
-      assert.is_not_nil(ghost.tags.step_sequencer)
-      assert.are.equal("Mined2", ghost.tags.step_sequencer.steps[2].label)
-      assert.are.equal(15, ghost.tags.step_sequencer.scan_interval)
+    it("makes identical shells differ before a paste without changing their output", function()
+      local runtime = require("scripts.runtime")
+      local src = make_mock_entity(90)
+      local dst, dst_ctrl = make_mock_entity(91)
+      runtime.register_entity(src, program("A", 2))
+      runtime.register_entity(dst, program("B", 2))
+      assert.is_nil(dst_ctrl.parameters.first_signal_networks)
+
+      runtime.on_pre_entity_settings_pasted({ player_index = 1, source = src, destination = dst })
+      assert.are.same({ red = false, green = false }, dst_ctrl.parameters.first_signal_networks)
+      assert.are.equal(1, dst_ctrl.parameters.second_constant)
+      assert.are.equal("signal-S", dst_ctrl.parameters.output_signal.name)
+
+      runtime.on_entity_settings_pasted({ player_index = 1, source = src, destination = dst })
+      assert.is_nil(dst_ctrl.parameters.first_signal_networks)
+    end)
+
+    it("keeps shells different for a paste that follows a blueprint within the same tick", function()
+      local runtime = require("scripts.runtime")
+      local src, src_ctrl = make_mock_entity(101)
+      local dst, dst_ctrl = make_mock_entity(102)
+      runtime.register_entity(src, program("A", 2))
+      runtime.register_entity(dst, program("B", 2))
+
+      player.cursor_is_blueprint = true
+      runtime.on_pre_build({ player_index = 1 })
+      runtime.on_pre_entity_settings_pasted({ player_index = 1, source = src, destination = dst })
+      assert.is_nil(src_ctrl.parameters.first_signal_networks)
+      assert.are.same({ red = false, green = false }, dst_ctrl.parameters.first_signal_networks)
+    end)
+
+    it("marks shells only while a blueprint is placed, on that surface, and restores them next tick", function()
+      local runtime = require("scripts.runtime")
+      local here, here_ctrl = make_mock_entity(92)
+      local away, away_ctrl = make_mock_entity(93, { surface_index = 2 })
+      runtime.register_entity(here, program("Here", 2))
+      runtime.register_entity(away, program("Away", 2))
+      local writes = here_ctrl.param_writes
+
+      runtime.on_pre_build({ player_index = 1 })
+      assert.are.equal(writes, here_ctrl.param_writes)
+
+      player.cursor_is_blueprint = true
+      runtime.on_pre_build({ player_index = 1 })
+      assert.are.same({ red = false, green = false }, here_ctrl.parameters.first_signal_networks)
+      assert.are.equal(1, here_ctrl.parameters.second_constant)
+      assert.is_nil(away_ctrl.parameters.first_signal_networks)
+
+      runtime.on_tick({ tick = 1 })
+      assert.is_nil(here_ctrl.parameters.first_signal_networks)
+      assert.are.equal(1, here_ctrl.parameters.second_constant)
+      writes = here_ctrl.param_writes
+      runtime.on_tick({ tick = 2 })
+      assert.are.equal(writes, here_ctrl.param_writes)
     end)
   end)
 end)
