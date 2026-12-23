@@ -78,13 +78,13 @@ def make_weathered_metal_material(
     noise_scale=5.2,
     bump_strength=0.34,
     ao_samples=2,
+    detail_gain=1.0,
 ):
-    """Wube-grade high-contrast macro-weathered forged metal (calibrated to vanilla luma p05~12, med~62, p95~160):
-    1. Macro-scale chipped bare-steel edge wear on beveled corners (readable at 160x160 game resolution!)
-    2. Deep black oil/soot stains & crevice grime pooling around vents, bolts, and panel seams
-    3. Rich oxidized dark-rust blotches + Voronoi cast-iron pitting
-    4. Ground-up Nauvis mud/dust + physically-driven roughness/metallic/specular contrast
-    """
+    """Forged metal with restrained oxidation, polished edges and localized crevice grime."""
+    # Keep broad alloy faces coherent; icon materials shed another 40% of surface detail.
+    rust_amount *= 0.52 * detail_gain
+    dirt_amount *= 0.56 * detail_gain
+    bump_strength *= 0.55 * detail_gain
     mat = bpy.data.materials.new(name=name)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -97,35 +97,35 @@ def make_weathered_metal_material(
     tex_coord = nt.nodes.new("ShaderNodeTexCoord")
     geom = nt.nodes.new("ShaderNodeNewGeometry")
 
-    # Medium macro forged-iron mottling & pitting (sized so blotches read crisply at 1:1 game pixels!)
+    # Low-octave forged grain: preserve machined planes at gameplay resolution.
     noise_fine = nt.nodes.new("ShaderNodeTexNoise")
-    noise_fine.inputs["Scale"].default_value = noise_scale * 1.4
-    noise_fine.inputs["Detail"].default_value = 8.0
-    noise_fine.inputs["Roughness"].default_value = 0.72
+    noise_fine.inputs["Scale"].default_value = noise_scale * 1.10
+    noise_fine.inputs["Detail"].default_value = 3.0
+    noise_fine.inputs["Roughness"].default_value = 0.48
 
-    # Broad macro rust & soot blotch noise (scale ~3.2 so distinct patches show up at 160x160!)
+    # Broad oxidation islands rather than granular rust coverage.
     noise_patch = nt.nodes.new("ShaderNodeTexNoise")
-    noise_patch.inputs["Scale"].default_value = noise_scale * 0.62
-    noise_patch.inputs["Detail"].default_value = 6.0
-    noise_patch.inputs["Roughness"].default_value = 0.68
-    noise_patch.inputs["Distortion"].default_value = 0.45
+    noise_patch.inputs["Scale"].default_value = noise_scale * 0.52
+    noise_patch.inputs["Detail"].default_value = 2.5
+    noise_patch.inputs["Roughness"].default_value = 0.50
+    noise_patch.inputs["Distortion"].default_value = 0.16
 
-    # Secondary offset noise for dark oil/soot streaks
+    # Let occlusion, rather than fine noise, drive oil accumulation.
     noise_soot = nt.nodes.new("ShaderNodeTexNoise")
-    noise_soot.inputs["Scale"].default_value = noise_scale * 0.85
-    noise_soot.inputs["Detail"].default_value = 5.0
-    noise_soot.inputs["Roughness"].default_value = 0.70
+    noise_soot.inputs["Scale"].default_value = noise_scale * 0.68
+    noise_soot.inputs["Detail"].default_value = 2.5
+    noise_soot.inputs["Roughness"].default_value = 0.48
 
-    # Macro edge-chip breakup noise (scale ~7.5 so individual silver chips read on straps/corners!)
+    # Keep readable breaks in otherwise continuous worn edges.
     noise_chip = nt.nodes.new("ShaderNodeTexNoise")
-    noise_chip.inputs["Scale"].default_value = noise_scale * 1.45
-    noise_chip.inputs["Detail"].default_value = 6.0
-    noise_chip.inputs["Roughness"].default_value = 0.78
+    noise_chip.inputs["Scale"].default_value = noise_scale * 1.30
+    noise_chip.inputs["Detail"].default_value = 3.0
+    noise_chip.inputs["Roughness"].default_value = 0.55
 
-    # Crevice ambient occlusion (wider distance so panel joints & under-cable areas get deep Wube shadows)
+    # Localize grime to panel joints, fasteners and cable seats.
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
     ao.samples = ao_samples
-    ao.inputs["Distance"].default_value = 0.36
+    ao.inputs["Distance"].default_value = 0.18
 
     crevice = nt.nodes.new("ShaderNodeMath")
     crevice.operation = "SUBTRACT"
@@ -135,15 +135,15 @@ def make_weathered_metal_material(
     # --- Layer 1: Bold macro rust blotches boosted in crevices ---
     crevice_boost = nt.nodes.new("ShaderNodeMath")
     crevice_boost.operation = "MULTIPLY"
-    crevice_boost.inputs[1].default_value = 0.45
+    crevice_boost.inputs[1].default_value = 0.32
 
     rust_raw = nt.nodes.new("ShaderNodeMath")
     rust_raw.operation = "ADD"
 
     ramp_rust = nt.nodes.new("ShaderNodeValToRGB")
-    ramp_rust.color_ramp.elements[0].position = 0.46
+    ramp_rust.color_ramp.elements[0].position = 0.54
     ramp_rust.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
-    ramp_rust.color_ramp.elements[1].position = 0.66
+    ramp_rust.color_ramp.elements[1].position = 0.73
     ramp_rust.color_ramp.elements[1].color = (rust_amount, rust_amount, rust_amount, 1.0)
 
     mix_rust = nt.nodes.new("ShaderNodeMixRGB")
@@ -154,15 +154,15 @@ def make_weathered_metal_material(
     # --- Layer 2: Deep black oil / scorch / soot patches (crucial for gritty dark Factorio contrast!) ---
     soot_crev = nt.nodes.new("ShaderNodeMath")
     soot_crev.operation = "MULTIPLY"
-    soot_crev.inputs[1].default_value = 0.55
+    soot_crev.inputs[1].default_value = 0.74
 
     soot_raw = nt.nodes.new("ShaderNodeMath")
     soot_raw.operation = "ADD"
 
     ramp_soot = nt.nodes.new("ShaderNodeValToRGB")
-    ramp_soot.color_ramp.elements[0].position = 0.52
+    ramp_soot.color_ramp.elements[0].position = 0.60
     ramp_soot.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
-    ramp_soot.color_ramp.elements[1].position = 0.72
+    ramp_soot.color_ramp.elements[1].position = 0.78
     ramp_soot.color_ramp.elements[1].color = (soot_amount, soot_amount, soot_amount, 1.0)
 
     mix_soot = nt.nodes.new("ShaderNodeMixRGB")
@@ -197,33 +197,33 @@ def make_weathered_metal_material(
     # --- Layer 4: Forged mottling BEFORE edge wear so chipped bare-steel edges stay bright (p95 ~ 155!) ---
     ramp_grime = nt.nodes.new("ShaderNodeValToRGB")
     ramp_grime.color_ramp.elements[0].position = 0.28
-    ramp_grime.color_ramp.elements[0].color = (0.26, 0.26, 0.26, 1.0)
+    ramp_grime.color_ramp.elements[0].color = (0.58, 0.58, 0.58, 1.0)
     ramp_grime.color_ramp.elements[1].position = 0.72
     ramp_grime.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
 
     mix_grime = nt.nodes.new("ShaderNodeMixRGB")
     mix_grime.blend_type = "MULTIPLY"
-    mix_grime.inputs["Fac"].default_value = 0.62
+    mix_grime.inputs["Fac"].default_value = 0.32 * detail_gain
 
     # --- Layer 5: High-contrast chipped bare-steel edge wear (applied AFTER grime so silver chips pop!) ---
     bevel_node = nt.nodes.new("ShaderNodeBevel")
-    bevel_node.samples = 4
-    bevel_node.inputs["Radius"].default_value = 0.062
+    bevel_node.samples = 6
+    bevel_node.inputs["Radius"].default_value = 0.028
 
     edge_dot = nt.nodes.new("ShaderNodeVectorMath")
     edge_dot.operation = "DOT_PRODUCT"
 
     edge_range = nt.nodes.new("ShaderNodeMapRange")
     edge_range.clamp = True
-    edge_range.inputs["From Min"].default_value = 0.78
-    edge_range.inputs["From Max"].default_value = 0.988
+    edge_range.inputs["From Min"].default_value = 0.84
+    edge_range.inputs["From Max"].default_value = 0.985
     edge_range.inputs["To Min"].default_value = 1.0
     edge_range.inputs["To Max"].default_value = 0.0
 
     ramp_chip = nt.nodes.new("ShaderNodeValToRGB")
-    ramp_chip.color_ramp.elements[0].position = 0.42
-    ramp_chip.color_ramp.elements[0].color = (0.04, 0.04, 0.04, 1.0)
-    ramp_chip.color_ramp.elements[1].position = 0.56
+    ramp_chip.color_ramp.elements[0].position = 0.38
+    ramp_chip.color_ramp.elements[0].color = (0.20, 0.20, 0.20, 1.0)
+    ramp_chip.color_ramp.elements[1].position = 0.55
     ramp_chip.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
 
     edge_mul1 = nt.nodes.new("ShaderNodeMath")
@@ -260,15 +260,15 @@ def make_weathered_metal_material(
     rough_map.inputs["From Min"].default_value = 0.0
     rough_map.inputs["From Max"].default_value = 1.0
     rough_map.inputs["To Min"].default_value = roughness
-    rough_map.inputs["To Max"].default_value = 0.92
+    rough_map.inputs["To Max"].default_value = min(0.70, roughness + 0.08)
 
-    edge_polish = nt.nodes.new("ShaderNodeMath")
-    edge_polish.operation = "MULTIPLY"
-    edge_polish.inputs[1].default_value = 0.22
-
-    rough_final = nt.nodes.new("ShaderNodeMath")
-    rough_final.operation = "SUBTRACT"
-    rough_final.use_clamp = True
+    # Interpolate toward exposed alloy instead of subtracting a fixed amount.
+    # This keeps worn iron bright without turning brass into a mirror.
+    rough_final = nt.nodes.new("ShaderNodeMapRange")
+    rough_final.clamp = True
+    rough_final.inputs["From Min"].default_value = 0.0
+    rough_final.inputs["From Max"].default_value = 0.65
+    rough_final.inputs["To Max"].default_value = 0.35
 
     metal_map = nt.nodes.new("ShaderNodeMapRange")
     metal_map.clamp = True
@@ -277,14 +277,14 @@ def make_weathered_metal_material(
     metal_map.inputs["To Min"].default_value = metallic
     metal_map.inputs["To Max"].default_value = 0.08
 
-    # Dual-scale heavy forged bump
+    # Shallow forged grain; bevels carry the principal highlight structure.
     bump_mix = nt.nodes.new("ShaderNodeMixRGB")
     bump_mix.blend_type = "MIX"
-    bump_mix.inputs["Fac"].default_value = 0.40
+    bump_mix.inputs["Fac"].default_value = 0.22
 
     bump = nt.nodes.new("ShaderNodeBump")
     bump.inputs["Strength"].default_value = bump_strength
-    bump.inputs["Distance"].default_value = 0.024
+    bump.inputs["Distance"].default_value = 0.014
 
     # Wire everything up
     nt.links.new(tex_coord.outputs["Object"], noise_fine.inputs["Vector"])
@@ -339,10 +339,9 @@ def make_weathered_metal_material(
     nt.links.new(crud_sum1.outputs["Value"], crud_sum.inputs[0])
     nt.links.new(ramp_soot.outputs["Color"], crud_sum.inputs[1])
     nt.links.new(crud_sum.outputs["Value"], rough_map.inputs["Value"])
-    nt.links.new(edge_fac.outputs["Value"], edge_polish.inputs[0])
-    nt.links.new(rough_map.outputs["Result"], rough_final.inputs[0])
-    nt.links.new(edge_polish.outputs["Value"], rough_final.inputs[1])
-    nt.links.new(rough_final.outputs["Value"], bsdf.inputs["Roughness"])
+    nt.links.new(edge_fac.outputs["Value"], rough_final.inputs["Value"])
+    nt.links.new(rough_map.outputs["Result"], rough_final.inputs["To Min"])
+    nt.links.new(rough_final.outputs["Result"], bsdf.inputs["Roughness"])
 
     nt.links.new(crud_sum.outputs["Value"], metal_map.inputs["Value"])
     nt.links.new(metal_map.outputs["Result"], bsdf.inputs["Metallic"])
@@ -379,9 +378,9 @@ def make_weathered_insulator_material(
 
     tex_coord = nt.nodes.new("ShaderNodeTexCoord")
     noise = nt.nodes.new("ShaderNodeTexNoise")
-    noise.inputs["Scale"].default_value = 7.5
-    noise.inputs["Detail"].default_value = 6.0
-    noise.inputs["Roughness"].default_value = 0.70
+    noise.inputs["Scale"].default_value = 6.5
+    noise.inputs["Detail"].default_value = 3.0
+    noise.inputs["Roughness"].default_value = 0.52
 
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
     ao.samples = ao_samples
@@ -575,8 +574,9 @@ def add_cable(parent, name, points, radius, mat):
 
 
 def add_corrugated_brass_hose(parent, name, points, radius, mat_brass, mat_iron, num_ribs=10):
-    """Flexible ribbed brass conduit hose with dark-iron end sockets (matching Selector/Arithmetic hoses)."""
-    add_cable(parent, name, points, radius, mat_brass)
+    """Ribbed brass conduit with an oxidized core separating the West-facing contacts."""
+    mat_core = make_solid_material(f"{name}_OxidizedCore", (0.065, 0.043, 0.021), metallic=0.64, roughness=0.56, specular=0.26)
+    add_cable(parent, name, points, radius, mat_core)
     # Place iron mounting flanges at both ends
     for end_idx, pt in ((0, points[0]), (1, points[-1])):
         add_cylinder(
@@ -599,7 +599,7 @@ def add_corrugated_brass_hose(parent, name, points, radius, mat_brass, mat_iron,
         horiz = math.hypot(tx, ty)
         pitch = math.atan2(tz, horiz)
         add_cylinder(
-            parent, f"{name}_Rib_{i}", radius=radius * 1.24, depth=0.022,
+            parent, f"{name}_Rib_{i}", radius=radius * 1.24, depth=0.030,
             location=(px, py, pz), mat=mat_brass, vertices=12,
             rotation=(0.0, math.pi / 2.0 - pitch, yaw),
         )
@@ -631,10 +631,29 @@ def build_stepping_relay_side(parent, mat_iron, mat_steel, mat_brass, mat_copper
     relay.scale = (1.08, 1.16, 1.16)
     relay.parent = parent
 
-    # Circular dark-iron mounting flange bolted to the flank
+    # Local alloy variants preserve the shared weathering and AO networks.
+    # Scale the finished linear base color, not the scene lights or the gear size.
+    def relay_finish(source, suffix, gain):
+        finish = source.copy()
+        finish.name = f"{source.name}_{suffix}"
+        nt = finish.node_tree
+        bsdf = next(node for node in nt.nodes if node.type == 'BSDF_PRINCIPLED')
+        color = bsdf.inputs["Base Color"]
+        source_socket = color.links[0].from_socket
+        tone = nt.nodes.new("ShaderNodeVectorMath")
+        tone.operation = "SCALE"
+        tone.inputs["Scale"].default_value = gain
+        nt.links.new(source_socket, tone.inputs[0])
+        nt.links.new(tone.outputs["Vector"], color)
+        return finish
+
+    mat_backing = relay_finish(mat_iron, "RelayBacking", 0.82)
+    mat_burnished = relay_finish(mat_steel, "BurnishedRelaySteel", 1.13)
+
+    # Darkened flange separates the existing ratchet teeth from the housing.
     add_cylinder(
         relay, "RelayMountFlange", radius=0.19, depth=0.05, location=(-0.01, 0.0, 0.0),
-        mat=mat_iron, vertices=24, rotation=(0.0, math.pi / 2.0, 0.0),
+        mat=mat_backing, vertices=24, rotation=(0.0, math.pi / 2.0, 0.0),
     )
 
     # Dark blue-black phenolic semicircle insulator ring + weathered-brass semicircular arch
@@ -683,16 +702,15 @@ def build_stepping_relay_side(parent, mat_iron, mat_steel, mat_brass, mat_copper
             relay, f"RatchetTooth_{t}", (0.048, 0.034, 0.034), (0.055, gy, gz),
             mat_steel, bevel=0.004, rotation=(ang, 0.0, 0.0),
         )
-    # Brass central axle hub & nut
+    # Burnished steel axle and wiper contrast with the warm contact arc.
     add_cylinder(
         relay, "RatchetHub", radius=0.055, depth=0.085, location=(0.072, 0.0, 0.0),
-        mat=mat_brass, vertices=16, rotation=(0.0, math.pi / 2.0, 0.0),
+        mat=mat_burnished, vertices=16, rotation=(0.0, math.pi / 2.0, 0.0),
     )
 
-    # Weathered-brass pawl / wiper linkage arm under the ratchet gear
     add_box(
         relay, "PawlArm", (0.032, 0.22, 0.042), (0.088, -0.09, -0.06),
-        mat_brass, bevel=0.006, rotation=(math.radians(30.0), 0.0, 0.0),
+        mat=mat_burnished, bevel=0.006, rotation=(math.radians(30.0), 0.0, 0.0),
     )
     add_cylinder(
         relay, "PawlPivot", radius=0.038, depth=0.065, location=(0.082, -0.18, -0.11),
@@ -843,7 +861,7 @@ def build_sequencer_rig(include_icon_glyph=False, fast_ao=True):
         "CastIron", (0.038, 0.036, 0.034), rust_color=(0.24, 0.060, 0.015),
         edge_color=(0.76, 0.73, 0.68),
         rust_amount=0.56, dirt_amount=0.62, soot_amount=0.72, edge_wear=0.72,
-        metallic=0.78, roughness=0.54, specular=0.28, bump_strength=0.38, ao_samples=ao_samples,
+        metallic=0.78, roughness=0.62, specular=0.28, bump_strength=0.38, ao_samples=ao_samples,
     )
     mat_gunmetal = make_weathered_metal_material(
         "Gunmetal", (0.066, 0.063, 0.060), rust_color=(0.26, 0.068, 0.018),
@@ -855,30 +873,32 @@ def build_sequencer_rig(include_icon_glyph=False, fast_ao=True):
         "SteelStrap", (0.28, 0.26, 0.24), rust_color=(0.28, 0.078, 0.022),
         edge_color=(0.88, 0.85, 0.80),
         rust_amount=0.52, dirt_amount=0.42, soot_amount=0.52, edge_wear=0.90,
-        metallic=0.88, roughness=0.34, specular=0.42, bump_strength=0.24, ao_samples=ao_samples,
+        metallic=0.88, roughness=0.44, specular=0.42, bump_strength=0.24, ao_samples=ao_samples,
     )
     mat_bezel = make_weathered_metal_material(
-        "ScreenBezelSteel", (0.48, 0.46, 0.43), rust_color=(0.26, 0.085, 0.028),
+        "ScreenBezelSteel", (0.510, 0.490, 0.458), rust_color=(0.26, 0.085, 0.028),
         edge_color=(0.92, 0.90, 0.86),
-        rust_amount=0.30, dirt_amount=0.22, soot_amount=0.38, edge_wear=0.92,
-        metallic=0.90, roughness=0.30, specular=0.50, bump_strength=0.18, ao_samples=ao_samples,
+        rust_amount=0.22, dirt_amount=0.18, soot_amount=0.32, edge_wear=0.82,
+        metallic=0.90, roughness=0.44, specular=0.50, bump_strength=0.15, ao_samples=ao_samples,
     )
     # Zero-specular pitch-black recessed screen & vent cavity (never reflects ambient sky -> true luma ~3-4!)
-    mat_cavity = make_solid_material("ScreenCavityBlack", (0.002, 0.002, 0.003), metallic=0.0, roughness=0.96, specular=0.0)
+    mat_cavity = make_solid_material("ScreenCavityBlack", (0.0007, 0.0008, 0.0011), metallic=0.0, roughness=0.98, specular=0.0)
+    mat_vent_plate = make_solid_material("VentCarrierSteel", (0.145, 0.139, 0.130), metallic=0.78, roughness=0.49, specular=0.36)
+    mat_led_seat = make_solid_material("IndicatorSocket", (0.007, 0.008, 0.010), metallic=0.16, roughness=0.58, specular=0.12)
     mat_brass = make_weathered_metal_material(
-        "WeatheredBrass", (0.72, 0.50, 0.15), edge_color=(0.95, 0.82, 0.45),
-        rust_amount=0.28, dirt_amount=0.34, soot_amount=0.42, edge_wear=0.64,
-        metallic=0.92, roughness=0.30, specular=0.48, bump_strength=0.18, ao_samples=ao_samples,
+        "WeatheredBrass", (0.810, 0.5625, 0.169), edge_color=(0.98, 0.86, 0.49),
+        rust_amount=0.24, dirt_amount=0.28, soot_amount=0.36, edge_wear=0.64,
+        metallic=0.92, roughness=0.34, specular=0.48, bump_strength=0.18, ao_samples=ao_samples,
     )
     mat_copper = make_weathered_metal_material(
-        "CopperTab", (0.76, 0.30, 0.10), edge_color=(0.95, 0.62, 0.38),
-        rust_amount=0.26, dirt_amount=0.28, soot_amount=0.38, edge_wear=0.58,
-        metallic=0.92, roughness=0.30, specular=0.48, bump_strength=0.16, ao_samples=ao_samples,
+        "CopperTab", (0.836, 0.330, 0.110), edge_color=(0.98, 0.66, 0.40),
+        rust_amount=0.22, dirt_amount=0.24, soot_amount=0.34, edge_wear=0.58,
+        metallic=0.92, roughness=0.35, specular=0.48, bump_strength=0.16, ao_samples=ao_samples,
     )
     mat_phenolic = make_solid_material("PhenolicArc", (0.022, 0.038, 0.075), metallic=0.08, roughness=0.50, specular=0.18)
     mat_ceramic = make_weathered_insulator_material(
         "WhiteCeramic", (0.72, 0.70, 0.64), dirt_color=(0.06, 0.045, 0.035),
-        roughness=0.34, specular=0.30, dirt_strength=0.56, bump_strength=0.09, ao_samples=ao_samples,
+        roughness=0.36, specular=0.34, dirt_strength=0.38, bump_strength=0.055, ao_samples=ao_samples,
     )
     mat_red = make_weathered_insulator_material(
         "WireRed", (0.38, 0.018, 0.012), dirt_color=(0.018, 0.004, 0.003),
@@ -892,9 +912,9 @@ def build_sequencer_rig(include_icon_glyph=False, fast_ao=True):
         "WireBlack", (0.026, 0.026, 0.028), dirt_color=(0.006, 0.005, 0.005),
         roughness=0.40, specular=0.30, dirt_strength=0.50, bump_strength=0.10, ao_samples=ao_samples,
     )
-    # Dark smoked-glass off-bulb tuned to match vanilla screen interior (min~4, med~29, p90~72!)
-    mat_bulb_off = make_solid_material("BulbOff", (0.028, 0.031, 0.036), metallic=0.18, roughness=0.24, specular=0.92)
-    mat_led_off = make_solid_material("LedDomeOff", (0.055, 0.045, 0.032), metallic=0.08, roughness=0.16, specular=0.55)
+    # Deep smoked glass retains a small glint without competing with the cyan overlay.
+    mat_bulb_off = make_solid_material("BulbOff", (0.013, 0.015, 0.019), metallic=0.12, roughness=0.29, specular=0.58)
+    mat_led_off = make_solid_material("LedDomeOff", (0.046, 0.038, 0.027), metallic=0.08, roughness=0.20, specular=0.52)
 
     # 1. Sweet-spot vanilla-proportioned independent downward-sloped input legs (Y in [-0.85, -0.39])
     add_sloped_leg(
@@ -965,22 +985,34 @@ def build_sequencer_rig(include_icon_glyph=False, fast_ao=True):
         for bx in (-0.235, -0.185, 0.185, 0.235):
             add_cylinder(root, f"{bar_name}_Bolt_{bx}", 0.015, 0.022, (bx, by, 0.764), mat_iron, vertices=6)
 
-    # Rear downslope recessed louvered vent grate + rear lower circular gauge cap & tucked exhaust pipe
-    add_box(root, "RearVentPlate", (0.32, 0.23, 0.044), (0.0, 0.40, 0.52), mat_bezel, bevel=0.007, rotation=(-0.92, 0.0, 0.0))
-    add_box(root, "RearVentRecess", (0.26, 0.17, 0.038), (0.0, 0.41, 0.526), mat_cavity, bevel=0.002, rotation=(-0.92, 0.0, 0.0))
-    for vx in (-0.088, -0.044, 0.0, 0.044, 0.088):
-        add_box(root, f"RearSlit_{vx}", (0.018, 0.15, 0.044), (vx, 0.414, 0.530), mat_steel, bevel=0.002, rotation=(-0.92, 0.0, 0.0))
+    # Separate grille carriers follow the actual UpperHull slopes. Local +Z is
+    # outward; the slats sit below the carrier lips and above a black floor.
+    for side, cy, run, sign in (("Front", -0.480, 0.22, 1.0), ("Rear", 0.395, 0.21, -1.0)):
+        carrier = bpy.data.objects.new(f"{side}GrilleAssembly", None)
+        bpy.context.scene.collection.objects.link(carrier)
+        carrier.parent = root
+        carrier.location = (0.0, cy, 0.525)
+        carrier.rotation_euler = Euler((sign * math.atan2(0.41, run), 0.0, 0.0), "XYZ")
+
+        # Four-piece mounting plate fits between the existing vertical straps.
+        add_box(carrier, f"{side}VentRecess", (0.278, 0.222, 0.014), (0.0, 0.0, 0.004), mat_cavity, bevel=0.003)
+        for s in (-1.0, 1.0):
+            add_box(carrier, f"{side}VentPlateEnd_{s}", (0.282, 0.032, 0.036), (0.0, s * 0.098, 0.015), mat_vent_plate, bevel=0.005)
+            add_box(carrier, f"{side}VentPlateSide_{s}", (0.028, 0.164, 0.036), (s * 0.127, 0.0, 0.015), mat_vent_plate, bevel=0.004)
+        for i in range(-2, 3):
+            add_box(carrier, f"{side}SlitBar_{i}", (0.018, 0.154, 0.018), (i * 0.044, 0.0, 0.016), mat_steel, bevel=0.003)
+
+        # Short shoulder joints terminate at the straps, inside the casting outline.
+        for sx in (-0.300, 0.300):
+            add_box(carrier, f"{side}ShoulderSeam_{sx}", (0.150, 0.040, 0.012), (sx, sign * 0.036, 0.003), mat_cavity, bevel=0.002)
+            add_box(carrier, f"{side}ShoulderLip_{sx}", (0.146, 0.023, 0.018), (sx, sign * 0.049, 0.007), mat_vent_plate, bevel=0.004)
+
+    # Rear lower circular gauge cap and tucked exhaust pipe.
     add_cylinder(root, "RearAccessCap", 0.060, 0.042, (-0.11, 0.71, 0.20), mat_steel, vertices=14, rotation=(math.pi / 2.0, 0.0, 0.0))
     add_cylinder(root, "RearAccessCapCenter", 0.032, 0.052, (-0.11, 0.715, 0.20), mat_iron, vertices=12, rotation=(math.pi / 2.0, 0.0, 0.0))
     add_cable(root, "RearLowerPipe", [(-0.29, 0.69, 0.10), (-0.17, 0.76, 0.09), (0.17, 0.76, 0.09), (0.29, 0.69, 0.10)], 0.025, mat_steel)
     for px in (-0.14, 0.14):
         add_box(root, f"RearPipeClamp_{px}", (0.042, 0.055, 0.064), (px, 0.745, 0.095), mat_iron, bevel=0.004)
-
-    # Front downslope bolted louver vent grate (tucked cleanly below the new horizontal retaining bar!)
-    add_box(root, "FrontPlateFrame", (0.28, 0.19, 0.040), (0.0, -0.49, 0.515), mat_bezel, bevel=0.006, rotation=(1.04, 0.0, 0.0))
-    add_box(root, "FrontPlateRecess", (0.225, 0.13, 0.035), (0.0, -0.50, 0.520), mat_cavity, bevel=0.002, rotation=(1.04, 0.0, 0.0))
-    for fx in (-0.08, -0.04, 0.0, 0.04, 0.08):
-        add_box(root, f"FrontSlitBar_{fx}", (0.016, 0.12, 0.042), (fx, -0.503, 0.522), mat_steel, bevel=0.002, rotation=(1.04, 0.0, 0.0))
 
     # Dark-iron waist seam + leg cheek armor plates & hex bolts
     add_box(root, "HullWaistSeam", (0.86, 1.06, 0.028), (0.0, -0.02, 0.33), mat_iron, bevel=0.004)
@@ -1128,10 +1160,12 @@ def build_sequencer_rig(include_icon_glyph=False, fast_ao=True):
 
     # 6. Stage 3: Sleeker 4+4 Top-Shoulder Domed Indicator LEDs mounted on bolted steel indicator bars!
     for sx in (-0.355, 0.355):
-        add_box(root, f"LedBarPlate_{sx}", (0.078, 0.62, 0.020), (sx, -0.04, 0.726), mat_iron, bevel=0.004)
+        add_box(root, f"LedBarPlate_{sx}", (0.078, 0.62, 0.020), (sx, -0.04, 0.726), mat_led_seat, bevel=0.004)
     mat_icon_led = make_emissive_material("IconLedGreen", (0.15, 1.0, 0.32), strength=5.0) if include_icon_glyph else None
     for idx, (lx, ly, lz) in enumerate(LED_LOCAL_POSITIONS):
         add_cylinder(root, f"LedBezel_{idx}", 0.036, 0.028, (lx, ly, lz - 0.004), mat_steel, vertices=14)
+        # Black insulating seat inside the existing steel rim; lens anchors stay fixed.
+        add_cylinder(root, f"LedSocket_{idx}", 0.032, 0.006, (lx, ly, lz + 0.009), mat_led_seat, vertices=16)
         lens_mat = mat_icon_led if (include_icon_glyph and idx == 0) else mat_led_off
         add_sphere(root, f"LedDome_{idx}", 0.025, (lx, ly, lz + 0.012), lens_mat)
 
@@ -1354,57 +1388,59 @@ def build_icon_rig(fast_ao=False):
 
     ao_samples = 3 if fast_ao else 8
 
-    # Rich dark forged charcoal-iron + warm rust + bright chipped silver edges & gleaming brass
-    # (calibrated to vanilla icon curve: p10 ~ 24, med ~ 82, p75 ~ 132, p95 ~ 194!)
+    # Icon-only finish: retain broad alloy highlights and edge wear while
+    # suppressing another 40% of fine oxidation, grain and bump before mip reduction.
+    icon_detail = 0.60
     mat_iron = make_weathered_metal_material(
         "IconCastIron", (0.035, 0.033, 0.031), rust_color=(0.28, 0.074, 0.018),
         edge_color=(0.86, 0.83, 0.78),
         rust_amount=0.56, dirt_amount=0.54, soot_amount=0.68, edge_wear=0.80,
-        metallic=0.78, roughness=0.50, specular=0.32, bump_strength=0.36, ao_samples=ao_samples,
+        metallic=0.78, roughness=0.62, specular=0.32, bump_strength=0.36, ao_samples=ao_samples, detail_gain=icon_detail,
     )
     mat_gunmetal = make_weathered_metal_material(
         "IconGunmetal", (0.058, 0.055, 0.052), rust_color=(0.32, 0.084, 0.022),
         edge_color=(0.90, 0.87, 0.82),
         rust_amount=0.58, dirt_amount=0.50, soot_amount=0.60, edge_wear=0.86,
-        metallic=0.84, roughness=0.42, specular=0.36, bump_strength=0.34, ao_samples=ao_samples,
+        metallic=0.84, roughness=0.44, specular=0.36, bump_strength=0.34, ao_samples=ao_samples, detail_gain=icon_detail,
     )
     mat_steel = make_weathered_metal_material(
-        "IconSteelStrap", (0.34, 0.31, 0.28), rust_color=(0.34, 0.095, 0.026),
-        edge_color=(0.96, 0.93, 0.88),
-        rust_amount=0.48, dirt_amount=0.34, soot_amount=0.44, edge_wear=0.94,
-        metallic=0.88, roughness=0.32, specular=0.48, bump_strength=0.22, ao_samples=ao_samples,
+        "IconSteelStrap", (0.388, 0.354, 0.319), rust_color=(0.34, 0.095, 0.026),
+        edge_color=(0.98, 0.95, 0.90),
+        rust_amount=0.48, dirt_amount=0.34, soot_amount=0.44, edge_wear=0.90,
+        metallic=0.88, roughness=0.44, specular=0.50, bump_strength=0.22, ao_samples=ao_samples, detail_gain=icon_detail,
     )
     mat_bezel = make_weathered_metal_material(
-        "IconBezelSteel", (0.56, 0.54, 0.50), rust_color=(0.28, 0.09, 0.03),
+        "IconBezelSteel", (0.59, 0.57, 0.53), rust_color=(0.28, 0.09, 0.03),
         edge_color=(0.98, 0.96, 0.92),
-        rust_amount=0.24, dirt_amount=0.18, soot_amount=0.32, edge_wear=0.95,
-        metallic=0.90, roughness=0.28, specular=0.54, bump_strength=0.14, ao_samples=ao_samples,
+        rust_amount=0.24, dirt_amount=0.18, soot_amount=0.32, edge_wear=0.86,
+        metallic=0.90, roughness=0.44, specular=0.54, bump_strength=0.14, ao_samples=ao_samples, detail_gain=icon_detail,
     )
-    mat_cavity = make_solid_material("IconCavityBlack", (0.002, 0.002, 0.003), metallic=0.0, roughness=0.98, specular=0.0)
+    mat_cavity = make_solid_material("IconCavityBlack", (0.0007, 0.0008, 0.0011), metallic=0.0, roughness=0.98, specular=0.0)
+    mat_led_seat = make_solid_material("IconIndicatorSocket", (0.007, 0.008, 0.010), metallic=0.16, roughness=0.58, specular=0.12)
     mat_brass = make_weathered_metal_material(
-        "IconBrass", (0.85, 0.60, 0.19), edge_color=(1.0, 0.92, 0.58),
+        "IconBrass", (0.956, 0.675, 0.214), edge_color=(1.0, 0.93, 0.60),
         rust_amount=0.20, dirt_amount=0.22, soot_amount=0.30, edge_wear=0.76,
-        metallic=0.92, roughness=0.25, specular=0.58, bump_strength=0.14, ao_samples=ao_samples,
+        metallic=0.92, roughness=0.34, specular=0.58, bump_strength=0.14, ao_samples=ao_samples, detail_gain=icon_detail,
     )
     mat_copper = make_weathered_metal_material(
-        "IconCopper", (0.88, 0.37, 0.13), edge_color=(1.0, 0.72, 0.46),
+        "IconCopper", (0.95, 0.406, 0.143), edge_color=(1.0, 0.74, 0.48),
         rust_amount=0.18, dirt_amount=0.20, soot_amount=0.28, edge_wear=0.70,
-        metallic=0.92, roughness=0.25, specular=0.58, bump_strength=0.12, ao_samples=ao_samples,
+        metallic=0.92, roughness=0.35, specular=0.58, bump_strength=0.12, ao_samples=ao_samples, detail_gain=icon_detail,
     )
     mat_phenolic = make_solid_material("IconPhenolic", (0.025, 0.052, 0.105), metallic=0.08, roughness=0.44, specular=0.22)
     mat_ceramic = make_weathered_insulator_material(
         "IconCeramic", (0.86, 0.84, 0.79), dirt_color=(0.09, 0.07, 0.05),
-        roughness=0.28, specular=0.40, dirt_strength=0.38, bump_strength=0.06, ao_samples=ao_samples,
+        roughness=0.34, specular=0.40, dirt_strength=0.38 * icon_detail, bump_strength=0.06 * icon_detail, ao_samples=ao_samples,
     )
     mat_red = make_weathered_insulator_material(
         "IconRed", (0.68, 0.032, 0.020), dirt_color=(0.05, 0.008, 0.006),
-        roughness=0.30, specular=0.38, dirt_strength=0.40, bump_strength=0.08, ao_samples=ao_samples,
+        roughness=0.34, specular=0.38, dirt_strength=0.40 * icon_detail, bump_strength=0.08 * icon_detail, ao_samples=ao_samples,
     )
     mat_green = make_weathered_insulator_material(
         "IconGreen", (0.028, 0.48, 0.045), dirt_color=(0.008, 0.04, 0.010),
-        roughness=0.30, specular=0.38, dirt_strength=0.40, bump_strength=0.08, ao_samples=ao_samples,
+        roughness=0.34, specular=0.38, dirt_strength=0.40 * icon_detail, bump_strength=0.08 * icon_detail, ao_samples=ao_samples,
     )
-    mat_bulb_off = make_solid_material("IconBulbOff", (0.028, 0.032, 0.038), metallic=0.18, roughness=0.24, specular=0.90)
+    mat_bulb_off = make_solid_material("IconBulbOff", (0.012, 0.014, 0.018), metallic=0.12, roughness=0.30, specular=0.54)
     mat_led_off = make_solid_material("IconLedOff", (0.07, 0.058, 0.040), metallic=0.10, roughness=0.18, specular=0.55)
     mat_led_on = make_emissive_material("IconLedOnGreen", (0.12, 1.0, 0.28), strength=3.8)
 
@@ -1490,6 +1526,7 @@ def build_icon_rig(fast_ao=False):
     ]
     for idx, (lx, ly, lz) in enumerate(icon_leds):
         add_cylinder(root, f"IconLedBez_{idx}", 0.038, 0.030, (lx, ly, lz - 0.004), mat_steel, vertices=14)
+        add_cylinder(root, f"IconLedSocket_{idx}", 0.034, 0.006, (lx, ly, lz + 0.010), mat_led_seat, vertices=16)
         dome = add_sphere(root, f"IconLedDome_{idx}", 0.027, (lx, ly, lz + 0.012), mat_led_on if idx == 0 else mat_led_off)
         if idx == 0:
             dome.visible_glossy = False
@@ -1569,11 +1606,14 @@ def render_inventory_icon(icon_out, icon_64_preview_out=None, tech_icon_out=None
         bg.inputs["Strength"].default_value = 0.55
     key_sun = bpy.data.objects.get("KeySun")
     if key_sun:
+        # Broaden the icon-only key so machined highlights survive mip reduction.
         key_sun.data.energy = 8.8
+        key_sun.data.angle = math.radians(8.0)
         key_sun.rotation_euler = Euler((math.radians(14.0), math.radians(-36.0), math.radians(10.0)), "XYZ")
     fill_sun = bpy.data.objects.get("FillLight")
     if fill_sun:
-        fill_sun.data.energy = 0.50
+        fill_sun.data.energy = 0.55
+        fill_sun.data.angle = math.radians(12.0)
 
     raw_path = os.path.join(TMP_DIR, "icon_256.png")
     bpy.context.scene.render.filepath = raw_path
@@ -1696,7 +1736,7 @@ def main():
         render_inventory_icon(
             os.path.join(PREVIEW_DIR, "stage23_icon_mipstrip.png"),
             icon_64_preview_out=os.path.join(PREVIEW_DIR, "stage23_icon_64.png"),
-            samples=48,
+            samples=64,
             fast_ao=False,
         )
         print("ICON_PREVIEW_COMPLETE")

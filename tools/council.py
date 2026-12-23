@@ -17,6 +17,7 @@ in a gitignored `.env.council` file in the repo root.
 """
 
 import argparse
+import base64
 import concurrent.futures
 import datetime
 import json
@@ -169,17 +170,32 @@ def http_json(url: str, headers: dict, payload: dict, timeout: int = 180) -> dic
         raise RuntimeError(f"HTTP {e.code} from {url}: {body[:400]}") from e
 
 
-def call_openai_api(prompt: str, model: str, effort: str = "max") -> str:
+def call_openai_api(
+    prompt: str, model: str, effort: str = "max", images: list[str] | None = None
+) -> str:
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is not set")
     # OpenAI Chat Completions accepts low|medium|high|xhigh (map 'max' -> 'high' for broad compatibility)
     api_effort = "high" if effort in ("max", "xhigh") else effort
+    if images:
+        user_content: object = [{"type": "text", "text": prompt}]
+        for img_path in images:
+            p = pathlib.Path(img_path)
+            b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+            ext = p.suffix.lower().lstrip(".")
+            mime = "image/jpeg" if ext in ("jpg", "jpeg") else "image/png"
+            user_content.append({
+                "type": "image_url",
+                "image_url": {"url": f"data:{mime};base64,{b64}", "detail": "high"},
+            })
+    else:
+        user_content = prompt
     payload = {
         "model": model,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
+            {"role": "user", "content": user_content},
         ],
     }
     if api_effort:
@@ -263,15 +279,19 @@ def call_claude_cli(
         cmd.extend(["--model", model])
     if effort:
         cmd.extend(["--effort", effort])
-    if read_only_repo:
-        cmd.extend(["--allowedTools", "Read,Glob,Grep"])
+    if read_only_repo or images:
+        cmd.extend(["--allowedTools", "Read,Glob,Grep" if read_only_repo else "Read"])
         if images:
             extra_dirs = sorted({str(pathlib.Path(img).resolve().parent) for img in images})
             for d in extra_dirs:
                 cmd.extend(["--add-dir", d])
     else:
         cmd.extend(["--tools", ""])
-    full_prompt = f"{SYSTEM_PROMPT}\n\n---\n\n{prompt}"
+    img_note = ""
+    if images:
+        listed = "\n".join(f"- {pathlib.Path(img).resolve()}" for img in images)
+        img_note = f"\n\n## Attached Images (MUST inspect using the Read tool before reviewing)\n{listed}\n"
+    full_prompt = f"{SYSTEM_PROMPT}\n\n---\n\n{prompt}{img_note}"
     res = subprocess.run(
         cmd, cwd=REPO_ROOT, input=full_prompt, capture_output=True, text=True, timeout=600, check=True
     )
@@ -347,7 +367,9 @@ def detect_members(args) -> list[dict]:
     if backend in ("auto", "api") and os.environ.get("OPENAI_API_KEY"):
         members.append({
             "name": f"OpenAI ({args.openai_model}, effort={effort})",
-            "fn": lambda p, imgs=None, repo=False, m=args.openai_model, e=effort: call_openai_api(p, m, effort=e),
+            "fn": lambda p, imgs=None, repo=False, m=args.openai_model, e=effort: call_openai_api(
+                p, m, effort=e, images=imgs
+            ),
             "mode": "api",
         })
     elif backend in ("auto", "cli") and codex_path:
