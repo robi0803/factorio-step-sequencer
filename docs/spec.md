@@ -87,7 +87,8 @@ The **Step Sequencer** mod introduces a single hardware-inspired circuit entityâ
   - Global Reset priority over active steps and halted state, holding Step `1` while true.
   - Special virtual signals (`signal-each`, `signal-anything`, `signal-everything`) rejected safely across sanitizer, runtime, and GUI.
 - **Persistence & Multiplayer:**
-  - Blueprints (live, unbuilt ghosts, and stamped over existing live sequencers via `on_blueprint_settings_pasted`) isolated by value, starting fresh at Step `1` (or `0` if empty), surviving robot/space-platform revival, death ghosts (`on_post_entity_died`), quality fast-replace upgrades, Shift-Right/Left copy-paste (including safe recovery after pasting from a vanilla arithmetic combinator), and `on_entity_cloned`.
+  - Blueprints (live, unbuilt ghosts, and stamped over existing live sequencers via `on_blueprint_settings_pasted`) isolated by value, starting fresh at Step `1` (or `0` if empty), surviving robot/space-platform revival, death ghosts (`on_post_entity_died`), quality fast-replace upgrades, Shift-Right/Left copy-paste (including safe recovery after pasting from a vanilla arithmetic combinator), `Ctrl+Z`/`Ctrl+Y` undo/redo, `script_raised_teleported` (e.g., Even Pickier Dollies), and `on_entity_cloned`.
+  - **Blueprint Parameterization (v1 limitation):** Factorio's blueprint parameter substitution cannot see signals stored inside custom `tags.step_sequencer`; stamping parameterized blueprints works cleanly without errors, while sequencer signals remain literal.
   - Save/load preserves `current_step` and `elapsed_ticks`; removed modded signals sanitized safely without crashing.
   - Factorio heavy-mode desync check passes.
 - **Performance:** 500 active sequencers (mix of `1t` and `15tâ€“60t`) run `< 0.5 ms/tick` in `show-time-usage` with no GC spikes.

@@ -558,8 +558,8 @@ describe("scripts.runtime", function()
 
       runtime.on_configuration_changed()
 
-      assert.is_nil(_G.storage.pos_index["1:1:999:999"])
-      assert.are.equal(62, _G.storage.pos_index["1:1:5:6"])
+      assert.is_nil(_G.storage.pos_index["1:999:999"])
+      assert.are.equal(62, _G.storage.pos_index["1:5:6"])
       assert.are.equal(1, entry.current_step)
       assert.are.equal(0, entry.elapsed_ticks)
     end)
@@ -694,6 +694,34 @@ describe("scripts.runtime", function()
       assert.are.equal(1, #entry_b.config.steps)
       assert.are.equal("FromA", entry_b.config.steps[1].label)
       assert.are.equal(15, entry_b.config.scan_interval)
+    end)
+
+    it("reindexes pos_index on teleport and recovers config on same-tick mined-before-built upgrade", function()
+      local runtime = require("scripts.runtime")
+      local e1 = make_mock_entity(68, { position = { x = 3, y = 4 } })
+      local entry1 = runtime.register_entity(e1, {
+        schema_version = 1,
+        steps = { { label = "S1" }, { label = "S2" } },
+      })
+      entry1.current_step = 2
+      entry1.elapsed_ticks = 55
+
+      -- Simulate Even Pickier Dollies nudging e1 from (3,4) -> (4,4)
+      e1.position = { x = 4, y = 4 }
+      runtime.on_entity_teleported({ entity = e1 })
+      assert.is_nil(_G.storage.pos_index["1:3:4"])
+      assert.are.equal(68, _G.storage.pos_index["1:4:4"])
+
+      -- Simulate mined-before-built quality upgrade on the same tick (tick 100)
+      runtime.on_destroyed({ entity = e1, tick = 100 })
+      assert.is_nil(runtime.get_entry(68))
+      local e2 = make_mock_entity(69, { position = { x = 4, y = 4 } })
+      runtime.on_built({ entity = e2, tick = 100 })
+      local entry2 = runtime.get_entry(69)
+      assert.is_not_nil(entry2)
+      assert.are.equal("S2", entry2.config.steps[2].label)
+      assert.are.equal(2, entry2.current_step)
+      assert.are.equal(55, entry2.elapsed_ticks)
     end)
   end)
 end)

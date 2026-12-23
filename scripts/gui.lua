@@ -371,24 +371,27 @@ local function add_network_widgets(flow, caption_key, net_id, tip)
 end
 
 --- Updates one side (Input or Output) of the vanilla-style subheader circuit-connection strip.
---- Only rebuilds child widgets when connected network IDs change; updates tooltips in place otherwise.
-local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id, conn_state)
+--- Only rebuilds child widgets when connected network IDs change; throttles full net.signals tooltip
+--- enumeration unless topology changed or refresh_tooltips ~= false.
+local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id, conn_state, refresh_tooltips)
   local red_net = entity.get_circuit_network(red_wire_id)
   local green_net = entity.get_circuit_network(green_wire_id)
 
   local red_id = red_net and red_net.network_id or 0
   local green_id = green_net and green_net.network_id or 0
 
-  local red_tip, red_key = nil, nil
-  local green_tip, green_key = nil, nil
-  if red_net then
-    red_tip, red_key = build_network_tooltip(red_net, "step-sequencer.gui-tooltip-red-network", "red")
-  end
-  if green_net then
-    green_tip, green_key = build_network_tooltip(green_net, "step-sequencer.gui-tooltip-green-network", "green")
-  end
-
   if conn_state and conn_state.red_id == red_id and conn_state.green_id == green_id then
+    if refresh_tooltips == false then
+      return conn_state
+    end
+    local red_tip, red_key = nil, nil
+    local green_tip, green_key = nil, nil
+    if red_net then
+      red_tip, red_key = build_network_tooltip(red_net, "step-sequencer.gui-tooltip-red-network", "red")
+    end
+    if green_net then
+      green_tip, green_key = build_network_tooltip(green_net, "step-sequencer.gui-tooltip-green-network", "green")
+    end
     if conn_state.red_key ~= red_key then
       conn_state.red_key = red_key
       set_network_tooltips(conn_state.red_lbl, conn_state.red_info, red_tip)
@@ -398,6 +401,15 @@ local function refresh_connection_side(flow, entity, red_wire_id, green_wire_id,
       set_network_tooltips(conn_state.green_lbl, conn_state.green_info, green_tip)
     end
     return conn_state
+  end
+
+  local red_tip, red_key = nil, nil
+  local green_tip, green_key = nil, nil
+  if red_net then
+    red_tip, red_key = build_network_tooltip(red_net, "step-sequencer.gui-tooltip-red-network", "red")
+  end
+  if green_net then
+    green_tip, green_key = build_network_tooltip(green_net, "step-sequencer.gui-tooltip-green-network", "green")
   end
 
   flow.clear()
@@ -491,7 +503,8 @@ end
 --- Updates live telemetry captions, status LEDs, active-row indicators, and circuit subheader.
 ---@param gui_state table
 ---@param entry table
-function M.refresh_live(gui_state, entry)
+---@param refresh_tooltips boolean|nil
+function M.refresh_live(gui_state, entry, refresh_tooltips)
   if not (gui_state and gui_state.frame and gui_state.frame.valid) then
     return
   end
@@ -510,7 +523,8 @@ function M.refresh_live(gui_state, entry)
       entry.entity,
       WIRE_IN_RED,
       WIRE_IN_GREEN,
-      gui_state.in_conn_state
+      gui_state.in_conn_state,
+      refresh_tooltips
     )
   end
   if gui_state.out_conn_flow and gui_state.out_conn_flow.valid then
@@ -519,7 +533,8 @@ function M.refresh_live(gui_state, entry)
       entry.entity,
       WIRE_OUT_RED,
       WIRE_OUT_GREEN,
-      gui_state.out_conn_state
+      gui_state.out_conn_state,
+      refresh_tooltips
     )
   end
 
@@ -1434,6 +1449,7 @@ function M.on_tick(event)
     return
   end
 
+  local refresh_tooltips = (event.tick % 60 == 0)
   local stale = nil
   local rebuild = nil
   for player_index, gui_state in pairs(open_guis) do
@@ -1452,7 +1468,7 @@ function M.on_tick(event)
       rebuild = rebuild or {}
       rebuild[#rebuild + 1] = { player_index = player_index, entry = entry }
     else
-      M.refresh_live(gui_state, entry)
+      M.refresh_live(gui_state, entry, refresh_tooltips)
     end
   end
 

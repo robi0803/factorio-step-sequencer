@@ -103,6 +103,7 @@ function M.ensure_storage()
   storage.destroy_registrations = storage.destroy_registrations or {}
   storage.pending_death_configs = storage.pending_death_configs or {}
   storage.pending_paste_restore = storage.pending_paste_restore or {}
+  storage.pending_replace = storage.pending_replace or {}
   storage.pos_index = storage.pos_index or {}
 end
 
@@ -112,8 +113,22 @@ local function make_pos_key(entity)
     return nil
   end
   local surf = entity.surface_index or (entity.surface and entity.surface.index) or 1
-  local force = entity.force_index or (entity.force and entity.force.index) or 1
-  return tostring(surf) .. ":" .. tostring(force) .. ":" .. tostring(pos.x) .. ":" .. tostring(pos.y)
+  return tostring(surf) .. ":" .. tostring(pos.x) .. ":" .. tostring(pos.y)
+end
+
+local function reindex_entry(entry)
+  if not (entry and entry.entity and entry.entity.valid) then
+    return
+  end
+  local unit_number = entry.entity.unit_number
+  if entry.pos_key and storage.pos_index and storage.pos_index[entry.pos_key] == unit_number then
+    storage.pos_index[entry.pos_key] = nil
+  end
+  local pos_key = make_pos_key(entry.entity)
+  entry.pos_key = pos_key
+  if pos_key and storage.pos_index then
+    storage.pos_index[pos_key] = unit_number
+  end
 end
 
 --- Writes the arithmetic-combinator shell output only when dirty or forced.
@@ -355,6 +370,19 @@ function M.on_player_rotated_entity(event)
   end
   local entry = M.get_entry(entity.unit_number)
   if entry then
+    reindex_entry(entry)
+    led.sync(entry, true)
+  end
+end
+
+function M.on_entity_teleported(event)
+  local entity = event.entity
+  if not (entity and entity.valid and entity.name == ENTITY_NAME) then
+    return
+  end
+  local entry = M.get_entry(entity.unit_number)
+  if entry then
+    reindex_entry(entry)
     led.sync(entry, true)
   end
 end
@@ -369,8 +397,9 @@ function M.on_built(event)
   local raw_cfg = tags and tags.step_sequencer or nil
   local runtime_override = nil
 
-  -- Fast-replace / quality upgrade recovery: engine invalidates the previous entity at the exact same
-  -- (surface, force, position) before raising on_built without tags. Recover config & live step state.
+  -- Fast-replace / quality upgrade recovery: handles both event orders:
+  -- (a) engine invalidates old entity before on_built (via pos_index), and
+  -- (b) engine raises mined before on_built on the same tick (via pending_replace stash).
   if raw_cfg == nil then
     local pos_key = make_pos_key(entity)
     local prev_unit = pos_key and storage.pos_index[pos_key]
@@ -383,6 +412,20 @@ function M.on_built(event)
           elapsed_ticks = prev_entry.elapsed_ticks,
         }
         M.unregister_unit_number(prev_unit)
+      end
+    end
+    if raw_cfg == nil and pos_key and storage.pending_replace then
+      local stash = storage.pending_replace[pos_key]
+      if stash then
+        storage.pending_replace[pos_key] = nil
+        local cur_tick = event.tick or (game and game.tick)
+        if cur_tick == nil or stash.tick == cur_tick then
+          raw_cfg = stash.config
+          runtime_override = {
+            current_step = stash.current_step,
+            elapsed_ticks = stash.elapsed_ticks,
+          }
+        end
       end
     end
   end
@@ -495,10 +538,28 @@ end
 function M.on_destroyed(event)
   local entity = event.entity
   if entity and entity.valid and entity.name == ENTITY_NAME then
-    if event.player_index then
-      local entry = M.get_entry(entity.unit_number)
-      if entry then
+    local entry = M.get_entry(entity.unit_number)
+    if entry then
+      if event.player_index then
         tag_undo_removal(event.player_index, entity, entry)
+      end
+      -- Same-tick stash for fast-replace / quality upgrades that raise mined before on_built.
+      local pos_key = entry.pos_key or make_pos_key(entity)
+      local cur_tick = event.tick or (game and game.tick)
+      if pos_key and cur_tick ~= nil then
+        M.ensure_storage()
+        -- Clear stale entries from earlier ticks to keep pending_replace tiny.
+        for k, v in pairs(storage.pending_replace) do
+          if v.tick ~= cur_tick then
+            storage.pending_replace[k] = nil
+          end
+        end
+        storage.pending_replace[pos_key] = {
+          tick = cur_tick,
+          config = config_lib.serialize_for_blueprint(entry.config, M.is_valid_signal),
+          current_step = entry.current_step,
+          elapsed_ticks = entry.elapsed_ticks,
+        }
       end
     end
     M.unregister_unit_number(entity.unit_number)

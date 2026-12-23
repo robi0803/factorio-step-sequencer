@@ -38,6 +38,9 @@ end
 script.on_event(defines.events.on_pre_entity_settings_pasted, runtime.on_pre_entity_settings_pasted)
 script.on_event(defines.events.on_entity_settings_pasted, runtime.on_entity_settings_pasted)
 script.on_event(defines.events.on_entity_cloned, runtime.on_entity_cloned, ENTITY_FILTER)
+if defines.events.script_raised_teleported then
+  script.on_event(defines.events.script_raised_teleported, runtime.on_entity_teleported)
+end
 script.on_event(defines.events.on_player_rotated_entity, runtime.on_player_rotated_entity)
 if defines.events.on_player_flipped_entity then
   script.on_event(defines.events.on_player_flipped_entity, runtime.on_player_rotated_entity)
