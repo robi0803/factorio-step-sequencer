@@ -1723,6 +1723,25 @@ function M.on_gui_click(event)
   end
 end
 
+local function notify_unsupported_signal(player_index, entity)
+  local player = game.get_player(player_index)
+  if not (player and player.valid) then
+    return
+  end
+  if player.play_sound then
+    player.play_sound({ path = "utility/cannot_build" })
+  end
+  if player.create_local_flying_text then
+    player.create_local_flying_text({
+      text = { "step-sequencer.gui-special-signal-notice" },
+      position = entity and entity.valid and entity.position or nil,
+      create_at_cursor = true,
+    })
+  elseif player.print then
+    player.print({ "step-sequencer.gui-special-signal-notice" })
+  end
+end
+
 function M.on_gui_elem_changed(event)
   local elem = event.element
   if not (elem and elem.valid) then
@@ -1743,6 +1762,7 @@ function M.on_gui_elem_changed(event)
     local val = elem.elem_value
     if val ~= nil and not runtime.is_valid_signal(val) then
       elem.elem_value = entry.config.output_signal
+      notify_unsupported_signal(event.player_index, entry.entity)
       return
     end
     entry.config.output_signal = val
@@ -1759,6 +1779,9 @@ function M.on_gui_elem_changed(event)
         sync_other_viewers(entry.entity.unit_number, event.player_index)
       else
         elem.elem_value = cond.left_signal
+        if val ~= nil then
+          notify_unsupported_signal(event.player_index, entry.entity)
+        end
       end
     end
   elseif action == "picker_signal" then
@@ -1766,6 +1789,7 @@ function M.on_gui_elem_changed(event)
     if cond and elem.elem_value then
       if not runtime.is_valid_signal(elem.elem_value) then
         elem.elem_value = nil
+        notify_unsupported_signal(event.player_index, entry.entity)
         return
       end
       cond.right_type = "signal"

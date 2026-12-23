@@ -552,4 +552,27 @@ describe("scripts.gui", function()
     assert.are_not.equal(p2_frame_before, _G.storage.open_guis[2].frame)
     assert.are.equal("25", _G.storage.open_guis[2].row_time_tfs[1].text)
   end)
+
+  it("reverts unsupported special signals and displays localized flying-text feedback", function()
+    local runtime = require("scripts.runtime")
+    local gui = require("scripts.gui")
+    local p1 = make_player(1)
+    local entity = make_entity(111)
+    local entry = runtime.register_entity(entity, {
+      schema_version = 1,
+      output_signal = { type = "virtual", name = "signal-S" },
+      steps = {},
+    })
+    gui.open_for_player(p1, entry)
+
+    local btn = make_widget({
+      type = "choose-elem-button",
+      tags = { ss_action = "output_signal" },
+    })
+    btn.elem_value = { type = "virtual", name = "signal-each" }
+    gui.on_gui_elem_changed({ player_index = 1, element = btn })
+    assert.are.same({ type = "virtual", name = "signal-S" }, btn.elem_value)
+    assert.are.equal(1, #p1.flying_texts)
+    assert.are.same({ "step-sequencer.gui-special-signal-notice" }, p1.flying_texts[1].text)
+  end)
 end)

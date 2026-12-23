@@ -33,6 +33,8 @@ local SPECIAL_VIRTUAL_SIGNALS = {
   ["signal-each"] = true,
   ["signal-anything"] = true,
   ["signal-everything"] = true,
+  ["signal-unknown"] = true,
+  ["signal-any-quality"] = true,
 }
 
 local INT32_MIN = -2147483648

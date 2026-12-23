@@ -79,6 +79,9 @@ function M.is_valid_signal(sig)
   elseif sig_type == "fluid" then
     return prototypes.fluid[sig.name] ~= nil
   elseif sig_type == "virtual" then
+    if sig.name == "signal-unknown" or sig.name == "signal-any-quality" then
+      return false
+    end
     local proto = prototypes.virtual_signal[sig.name]
     return proto ~= nil and not proto.special
   elseif sig_type == "entity" then
