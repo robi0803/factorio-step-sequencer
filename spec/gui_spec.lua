@@ -511,4 +511,45 @@ describe("scripts.gui", function()
     gui.close_all()
     assert.is_nil(_G.storage.open_guis[1])
   end)
+
+  it("flushes time drafts before trigger_mode rebuild and syncs other MP viewers on explicit close", function()
+    local runtime = require("scripts.runtime")
+    local gui = require("scripts.gui")
+    local p1 = make_player(1)
+    local p2 = make_player(2)
+    local entity = make_entity(110)
+    local entry = runtime.register_entity(entity, {
+      schema_version = 1,
+      steps = {
+        { trigger = { mode = "time", duration_ticks = 300 } },
+        {},
+      },
+    })
+    gui.open_for_player(p1, entry)
+    gui.open_for_player(p2, entry)
+
+    -- Type 20s in Step 1 without hitting Enter, then switch Step 2's trigger mode -> Step 1 draft is preserved
+    local tf1 = _G.storage.open_guis[1].row_time_tfs[1]
+    tf1.text = "20"
+    gui.on_gui_text_changed({ player_index = 1, element = tf1 })
+    gui.on_gui_selection_state_changed({
+      player_index = 1,
+      element = make_widget({
+        type = "drop-down",
+        selected_index = 3,
+        tags = { ss_action = "trigger_mode", ss_step = 2 },
+      }),
+    })
+    assert.are.equal(1200, entry.config.steps[1].trigger.duration_ticks)
+
+    -- Type 25s in Step 1 and explicitly close P1's window -> commits and syncs P2's window
+    local p2_frame_before = _G.storage.open_guis[2].frame
+    local tf1_b = _G.storage.open_guis[1].row_time_tfs[1]
+    tf1_b.text = "25"
+    gui.on_gui_text_changed({ player_index = 1, element = tf1_b })
+    gui.close_for_player(1)
+    assert.are.equal(1500, entry.config.steps[1].trigger.duration_ticks)
+    assert.are_not.equal(p2_frame_before, _G.storage.open_guis[2].frame)
+    assert.are.equal("25", _G.storage.open_guis[2].row_time_tfs[1].text)
+  end)
 end)

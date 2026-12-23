@@ -700,18 +700,26 @@ local function commit_time_draft(entry, gui_state, step_idx, raw_text, unit_idx_
   return true
 end
 
---- Flushes any valid pending time-field drafts for a player on explicit close.
+local sync_other_viewers
+
+--- Flushes any valid pending time-field drafts for a player; returns true if any duration changed.
+---@param gui_state table
+---@return boolean changed
 local function flush_pending_time_drafts(gui_state)
   if not (gui_state and gui_state.pending_time_drafts and next(gui_state.pending_time_drafts)) then
-    return
+    return false
   end
   local entry = runtime.get_entry(gui_state.unit_number)
   if not entry then
-    return
+    return false
   end
+  local changed = false
   for step_idx, text in pairs(gui_state.pending_time_drafts) do
-    commit_time_draft(entry, gui_state, step_idx, text, nil)
+    if commit_time_draft(entry, gui_state, step_idx, text, nil) then
+      changed = true
+    end
   end
+  return changed
 end
 
 --- Closes the Step Sequencer window (and any right-operand picker) for a player.
@@ -723,9 +731,10 @@ function M.close_for_player(player_index, commit_drafts)
   close_picker_for_player(player_index, player)
   close_label_editor_for_player(player_index, player)
   local state = storage.open_guis and storage.open_guis[player_index]
+  local committed_unit = nil
   if state then
-    if commit_drafts ~= false then
-      flush_pending_time_drafts(state)
+    if commit_drafts ~= false and flush_pending_time_drafts(state) then
+      committed_unit = state.unit_number
     end
     storage.open_guis[player_index] = nil
     if state.frame and state.frame.valid then
@@ -733,6 +742,9 @@ function M.close_for_player(player_index, commit_drafts)
     end
   end
   destroy_screen_frame(player, FRAME_NAME)
+  if committed_unit and sync_other_viewers then
+    sync_other_viewers(committed_unit, player_index)
+  end
 end
 
 --- Closes any open Step Sequencer windows targeting unit_number.
@@ -1361,7 +1373,7 @@ end
 --- Rebuilds open GUIs for other players viewing unit_number (multiplayer sync on non-structural edits).
 ---@param unit_number integer
 ---@param exclude_player_index integer|nil
-local function sync_other_viewers(unit_number, exclude_player_index)
+sync_other_viewers = function(unit_number, exclude_player_index)
   if not storage.open_guis then
     return
   end
@@ -1802,6 +1814,7 @@ function M.on_gui_selection_state_changed(event)
       sync_other_viewers(unit_number, event.player_index)
     end
   elseif action == "trigger_mode" then
+    flush_pending_time_drafts(gui_state)
     local step = entry.config.steps[tags.ss_step]
     if step then
       local idx = elem.selected_index
@@ -1874,6 +1887,7 @@ function M.on_gui_checked_state_changed(event)
   end
 
   if not red and not green then
+    flush_pending_time_drafts(gui_state)
     M.rebuild_for_entity(entry.entity.unit_number, tags.ss_step)
   else
     M.refresh_live(gui_state, entry)

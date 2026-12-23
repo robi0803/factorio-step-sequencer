@@ -636,5 +636,64 @@ describe("scripts.runtime", function()
       assert.is_false(runtime.is_valid_signal({ type = 123, name = "iron-plate" }))
       assert.is_true(runtime.is_valid_signal({ name = "iron-plate" }))
     end)
+
+    it("restores previous and pasted configs across copy-entity-settings undo and redo", function()
+      local runtime = require("scripts.runtime")
+      local seq_a = make_mock_entity(66, { position = { x = 1, y = 1 } })
+      local seq_b = make_mock_entity(67, { position = { x = 2, y = 2 } })
+      runtime.register_entity(seq_a, { schema_version = 1, scan_interval = 15, steps = { { label = "FromA" } } })
+      local entry_b = runtime.register_entity(seq_b, {
+        schema_version = 1,
+        scan_interval = 30,
+        steps = { { label = "OrigB1" }, { label = "OrigB2" } },
+      })
+
+      local undo_actions = {
+        {
+          type = "copy-entity-settings",
+          surface_index = 1,
+          target = { name = "step-sequencer", position = { x = 2, y = 2 } },
+          tags = {},
+        },
+      }
+      _G.game = {
+        surfaces = {
+          [1] = {
+            find_entities_filtered = function()
+              return { seq_b }
+            end,
+          },
+        },
+        get_player = function()
+          return {
+            valid = true,
+            undo_redo_stack = {
+              get_undo_item_count = function() return 1 end,
+              get_undo_item = function() return undo_actions end,
+              set_undo_tag = function(_, idx, key, val)
+                undo_actions[idx].tags[key] = val
+              end,
+            },
+          }
+        end,
+      }
+
+      -- Paste A -> B
+      runtime.on_entity_settings_pasted({ player_index = 1, source = seq_a, destination = seq_b })
+      assert.are.equal("FromA", entry_b.config.steps[1].label)
+      assert.are.equal(15, entry_b.config.scan_interval)
+
+      -- Undo restores B's original 2-step config & interval
+      runtime.on_undo_applied({ actions = undo_actions })
+      assert.are.equal(2, #entry_b.config.steps)
+      assert.are.equal("OrigB1", entry_b.config.steps[1].label)
+      assert.are.equal(30, entry_b.config.scan_interval)
+
+      -- Redo re-applies A's config
+      runtime.on_redo_applied({ actions = undo_actions })
+      assert.are.equal(1, #entry_b.config.steps)
+      assert.are.equal("FromA", entry_b.config.steps[1].label)
+      assert.are.equal(15, entry_b.config.scan_interval)
+    end)
   end)
 end)

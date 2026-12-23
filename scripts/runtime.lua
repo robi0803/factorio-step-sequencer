@@ -442,8 +442,8 @@ function M.on_blueprint_settings_pasted(event)
   end
 end
 
-local function tag_undo_removal(player_index, entity, entry)
-  if not (player_index and entity and entity.valid and entry) then
+local function tag_undo_action(player_index, entity, action_type, tag_key, tag_val)
+  if not (player_index and entity and entity.valid) then
     return
   end
   local player = game and game.get_player and game.get_player(player_index)
@@ -457,10 +457,9 @@ local function tag_undo_removal(player_index, entity, entry)
   end
   local pos = entity.position
   local surf_idx = entity.surface_index or (entity.surface and entity.surface.index)
-  local serialized = config_lib.serialize_for_blueprint(entry.config, M.is_valid_signal)
   for idx = #actions, 1, -1 do
     local act = actions[idx]
-    if act.type == "removed-entity"
+    if act.type == action_type
       and act.target
       and act.target.name == ENTITY_NAME
       and act.surface_index == surf_idx
@@ -468,10 +467,18 @@ local function tag_undo_removal(player_index, entity, entry)
       and act.target.position.x == pos.x
       and act.target.position.y == pos.y
     then
-      stack.set_undo_tag(1, idx, "step_sequencer", serialized)
+      stack.set_undo_tag(1, idx, tag_key, tag_val)
       return
     end
   end
+end
+
+local function tag_undo_removal(player_index, entity, entry)
+  if not entry then
+    return
+  end
+  local serialized = config_lib.serialize_for_blueprint(entry.config, M.is_valid_signal)
+  tag_undo_action(player_index, entity, "removed-entity", "step_sequencer", serialized)
 end
 
 function M.on_marked_for_deconstruction(event)
@@ -498,7 +505,7 @@ function M.on_destroyed(event)
   end
 end
 
-local function handle_undo_or_redo(event)
+local function handle_undo_or_redo(event, is_redo)
   local actions = event.actions
   if not actions then
     return
@@ -529,11 +536,17 @@ local function handle_undo_or_redo(event)
           position = target.position,
           radius = 0.2,
         })
+        local paste_tag = act.tags and act.tags.step_sequencer_paste
+        local target_cfg = paste_tag and (is_redo and paste_tag.after or paste_tag.before) or nil
         for e = 1, #entities do
           local ent = entities[e]
           local entry = ent.valid and M.get_entry(ent.unit_number)
           if entry then
-            M.sync_output(entry, true)
+            if target_cfg then
+              M.apply_config(entry, target_cfg, false)
+            else
+              M.sync_output(entry, true)
+            end
           end
         end
       end
@@ -541,8 +554,13 @@ local function handle_undo_or_redo(event)
   end
 end
 
-M.on_undo_applied = handle_undo_or_redo
-M.on_redo_applied = handle_undo_or_redo
+function M.on_undo_applied(event)
+  handle_undo_or_redo(event, false)
+end
+
+function M.on_redo_applied(event)
+  handle_undo_or_redo(event, true)
+end
 
 function M.on_object_destroyed(event)
   if not storage.destroy_registrations then
@@ -692,6 +710,13 @@ function M.on_entity_settings_pasted(event)
     if not dst_entry then
       M.register_entity(dst, serialized, nil)
       return
+    end
+    local prev_cfg = config_lib.serialize_for_blueprint(dst_entry.config, M.is_valid_signal)
+    if event.player_index then
+      tag_undo_action(event.player_index, dst, "copy-entity-settings", "step_sequencer_paste", {
+        before = prev_cfg,
+        after = serialized,
+      })
     end
     M.apply_config(dst_entry, serialized, false)
   else
