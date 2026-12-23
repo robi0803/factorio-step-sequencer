@@ -3,11 +3,13 @@ local M = {}
 local ENTITY_SPRITE_PATH = "__step-sequencer__/graphics/entity/step-sequencer.png"
 local ENTITY_SHADOW_PATH = "__step-sequencer__/graphics/entity/step-sequencer-shadow.png"
 local ICON_PATH = "__step-sequencer__/graphics/icons/step-sequencer.png"
+local TECH_ICON_PATH = "__step-sequencer__/graphics/technology/step-sequencer.png"
 local LED_SPRITE_PATH = "__step-sequencer__/graphics/entity/step-sequencer-led.png"
 local SCREEN_ATLAS_PATH = "__step-sequencer__/graphics/entity/step-sequencer-screen.png"
 local EMPTY_SPRITE_PATH = "__core__/graphics/empty.png"
 
 local FRAME_SIZE = 160
+local SHADOW_FRAME_SIZE = 192
 local SCREEN_FRAME_W = 30
 local SCREEN_FRAME_H = 22
 local MAX_STEPS = 32
@@ -39,22 +41,22 @@ local function make_empty_4way()
   }
 end
 
-local function make_dir_layers(x_offset)
+local function make_dir_layers(dir_index)
   return {
     layers = {
       {
         filename = ENTITY_SPRITE_PATH,
         width = FRAME_SIZE,
         height = FRAME_SIZE,
-        x = x_offset,
+        x = dir_index * FRAME_SIZE,
         scale = 0.5,
         shift = SPRITE_SHIFT,
       },
       {
         filename = ENTITY_SHADOW_PATH,
-        width = FRAME_SIZE,
-        height = FRAME_SIZE,
-        x = x_offset,
+        width = SHADOW_FRAME_SIZE,
+        height = SHADOW_FRAME_SIZE,
+        x = dir_index * SHADOW_FRAME_SIZE,
         scale = 0.5,
         shift = SPRITE_SHIFT,
         draw_as_shadow = true,
@@ -89,9 +91,9 @@ function M.build_prototypes(data_raw, deepcopy)
   entity.icons = nil
   entity.sprites = {
     north = make_dir_layers(0),
-    east = make_dir_layers(FRAME_SIZE),
-    south = make_dir_layers(FRAME_SIZE * 2),
-    west = make_dir_layers(FRAME_SIZE * 3),
+    east = make_dir_layers(1),
+    south = make_dir_layers(2),
+    west = make_dir_layers(3),
   }
   -- Blank out all 11 inherited arithmetic-combinator operator symbols (including default "*") &
   -- single activity LED so they never collide with our custom pixel display and 4+4 side LED strip.
@@ -128,8 +130,8 @@ function M.build_prototypes(data_raw, deepcopy)
   local technology = {
     type = "technology",
     name = "step-sequencer",
-    icon = ICON_PATH,
-    icon_size = 64,
+    icon = TECH_ICON_PATH,
+    icon_size = 256,
     prerequisites = { "circuit-network", "advanced-circuit" },
     effects = {
       {

@@ -97,15 +97,18 @@ describe("prototypes.step-sequencer", function()
     assert.are.equal(64, entity.icon_size)
 
     -- Custom 4-direction Blender sprite & shadow sheets (base prototype untouched)
-    local expected_x = { north = 0, east = 160, south = 320, west = 480 }
-    for dir, x in pairs(expected_x) do
+    local expected_dir_idx = { north = 0, east = 1, south = 2, west = 3 }
+    for dir, dir_idx in pairs(expected_dir_idx) do
       local layers = entity.sprites[dir].layers
       assert.are.equal("__step-sequencer__/graphics/entity/step-sequencer.png", layers[1].filename)
-      assert.are.equal(x, layers[1].x)
+      assert.are.equal(dir_idx * 160, layers[1].x)
+      assert.are.equal(160, layers[1].width)
       assert.are.equal(0.5, layers[1].scale)
       assert.are.same({ 0, 0.1875 }, layers[1].shift)
       assert.are.same({ 0, 0.1875 }, layers[2].shift)
       assert.are.equal("__step-sequencer__/graphics/entity/step-sequencer-shadow.png", layers[2].filename)
+      assert.are.equal(dir_idx * 192, layers[2].x)
+      assert.are.equal(192, layers[2].width)
       assert.is_true(layers[2].draw_as_shadow)
       assert.are.equal("__core__/graphics/empty.png", entity.plus_symbol_sprites[dir].filename)
       assert.are.equal("__core__/graphics/empty.png", entity.multiply_symbol_sprites[dir].filename)
@@ -146,6 +149,8 @@ describe("prototypes.step-sequencer", function()
     -- Technology assertions
     assert.are.equal("technology", tech.type)
     assert.are.equal("step-sequencer", tech.name)
+    assert.are.equal("__step-sequencer__/graphics/technology/step-sequencer.png", tech.icon)
+    assert.are.equal(256, tech.icon_size)
     assert.are.same({ "circuit-network", "advanced-circuit" }, tech.prerequisites)
     assert.are.same({ { type = "unlock-recipe", recipe = "step-sequencer" } }, tech.effects)
 

@@ -27,13 +27,16 @@ from PIL import Image, ImageDraw, ImageFilter
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 GRAPHICS_ENTITY_DIR = os.path.join(REPO_ROOT, "graphics", "entity")
 GRAPHICS_ICONS_DIR = os.path.join(REPO_ROOT, "graphics", "icons")
+GRAPHICS_TECH_DIR = os.path.join(REPO_ROOT, "graphics", "technology")
 TMP_DIR = os.path.join(REPO_ROOT, "assets", "renders", "tmp")
 PREVIEW_DIR = os.path.join(REPO_ROOT, "assets", "renders", "preview")
 BLEND_PATH = os.path.join(REPO_ROOT, "assets", "blender", "step_sequencer.blend")
 
 FRAME_SIZE = 160
+SHADOW_FRAME_SIZE = 192
 PIXELS_PER_TILE = 64.0  # HR (scale = 0.5 => 32 logical px/tile)
 ORTHO_SCALE = FRAME_SIZE / PIXELS_PER_TILE  # 2.5 tiles
+SHADOW_ORTHO_SCALE = SHADOW_FRAME_SIZE / PIXELS_PER_TILE  # 3.0 tiles (gives West shadow clean margin)
 # Matches vanilla arithmetic/decider combinator vertical sprite shift (util.by_pixel(0, 6) = +12 HR px)
 SPRITE_SHIFT_HR_Y = 12.0
 SPRITE_SHIFT_TILES_Y = SPRITE_SHIFT_HR_Y / PIXELS_PER_TILE  # 0.1875 tiles
@@ -1293,22 +1296,31 @@ def generate_led_sprite(out_path):
     img.save(out_path)
 
 
-def render_4way_sheets(entity_out, shadow_out, samples=64, fast_ao=False):
+def render_4way_sheets(entity_out, shadow_out, samples=64, fast_ao=False, shadow_only=False):
     os.makedirs(TMP_DIR, exist_ok=True)
     clear_scene()
     root, disp = build_sequencer_rig(include_icon_glyph=False, fast_ao=fast_ao)
-    setup_scene_camera_and_lights(ortho_scale=ORTHO_SCALE, res_x=FRAME_SIZE, res_y=FRAME_SIZE, square_tiles=True, samples=samples)
+    cam = setup_scene_camera_and_lights(
+        ortho_scale=ORTHO_SCALE, res_x=FRAME_SIZE, res_y=FRAME_SIZE, square_tiles=True, samples=samples
+    )
 
     rotations = [("N", 0.0), ("E", -math.pi / 2.0), ("S", math.pi), ("W", math.pi / 2.0)]
 
-    sheet = Image.new("RGBA", (FRAME_SIZE * 4, FRAME_SIZE), (0, 0, 0, 0))
-    for idx, (label, rot_z) in enumerate(rotations):
-        set_orientation(root, disp, rot_z)
-        out_path = os.path.join(TMP_DIR, f"entity_{label}.png")
-        bpy.context.scene.render.filepath = out_path
-        bpy.ops.render.render(write_still=True)
-        sheet.paste(Image.open(out_path).convert("RGBA"), (idx * FRAME_SIZE, 0))
-    sheet.save(entity_out)
+    if not shadow_only:
+        sheet = Image.new("RGBA", (FRAME_SIZE * 4, FRAME_SIZE), (0, 0, 0, 0))
+        for idx, (label, rot_z) in enumerate(rotations):
+            set_orientation(root, disp, rot_z)
+            out_path = os.path.join(TMP_DIR, f"entity_{label}.png")
+            bpy.context.scene.render.filepath = out_path
+            bpy.ops.render.render(write_still=True)
+            sheet.paste(Image.open(out_path).convert("RGBA"), (idx * FRAME_SIZE, 0))
+        sheet.save(entity_out)
+
+    # Widen shadow frame to 192x192 (3.0 tiles, centered on exact same entity origin) so West prong
+    # shadow tips have clean transparent margin on all sides without altering entity sprite shift.
+    cam.data.ortho_scale = SHADOW_ORTHO_SCALE
+    bpy.context.scene.render.resolution_x = SHADOW_FRAME_SIZE
+    bpy.context.scene.render.resolution_y = SHADOW_FRAME_SIZE
 
     bpy.ops.mesh.primitive_plane_add(size=10.0, location=(0.0, 0.0, 0.0))
     ground = bpy.context.active_object
@@ -1318,13 +1330,13 @@ def render_4way_sheets(entity_out, shadow_out, samples=64, fast_ao=False):
         if obj.type in ("MESH", "CURVE") and obj != ground:
             obj.visible_camera = False
 
-    shadow_sheet = Image.new("RGBA", (FRAME_SIZE * 4, FRAME_SIZE), (0, 0, 0, 0))
+    shadow_sheet = Image.new("RGBA", (SHADOW_FRAME_SIZE * 4, SHADOW_FRAME_SIZE), (0, 0, 0, 0))
     for idx, (label, rot_z) in enumerate(rotations):
         set_orientation(root, disp, rot_z)
         out_path = os.path.join(TMP_DIR, f"shadow_{label}.png")
         bpy.context.scene.render.filepath = out_path
         bpy.ops.render.render(write_still=True)
-        shadow_sheet.paste(normalize_shadow_image(Image.open(out_path)), (idx * FRAME_SIZE, 0))
+        shadow_sheet.paste(normalize_shadow_image(Image.open(out_path)), (idx * SHADOW_FRAME_SIZE, 0))
     shadow_sheet.save(shadow_out)
 
 
@@ -1535,7 +1547,7 @@ def overlay_crisp_icon_staircase(icon_256):
     return Image.alpha_composite(rgba, glow)
 
 
-def render_inventory_icon(icon_out, icon_64_preview_out=None, samples=64, fast_ao=False):
+def render_inventory_icon(icon_out, icon_64_preview_out=None, tech_icon_out=None, samples=64, fast_ao=False):
     """Bold East-facing 4-mipmap inventory/crafting icon calibrated 1:1 to vanilla combinator icons."""
     os.makedirs(TMP_DIR, exist_ok=True)
     clear_scene()
@@ -1589,13 +1601,28 @@ def render_inventory_icon(icon_out, icon_64_preview_out=None, samples=64, fast_a
     if icon_64_preview_out:
         framed64.save(icon_64_preview_out)
 
-    strip = Image.new("RGBA", (64 + 32 + 16 + 8, 64), (0, 0, 0, 0))
-    x_cur = 0
-    for sz in (64, 32, 16, 8):
-        img_sz = framed64 if sz == 64 else framed64.resize((sz, sz), Image.LANCZOS)
-        strip.paste(img_sz, (x_cur, 0))
-        x_cur += sz
-    strip.save(icon_out)
+    if tech_icon_out:
+        if bb:
+            cropped_tech = base.crop(bb)
+            cw, ch = cropped_tech.size
+            t_scale = min(232.0 / cw, 224.0 / ch)
+            tnw = max(1, min(256, int(round(cw * t_scale))))
+            tnh = max(1, min(256, int(round(ch * t_scale))))
+            resized256 = cropped_tech.resize((tnw, tnh), Image.LANCZOS)
+            tech256 = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+            tech256.paste(resized256, ((256 - tnw) // 2, (256 - tnh) // 2))
+        else:
+            tech256 = base
+        tech256.save(tech_icon_out)
+
+    if icon_out:
+        strip = Image.new("RGBA", (64 + 32 + 16 + 8, 64), (0, 0, 0, 0))
+        x_cur = 0
+        for sz in (64, 32, 16, 8):
+            img_sz = framed64 if sz == 64 else framed64.resize((sz, sz), Image.LANCZOS)
+            strip.paste(img_sz, (x_cur, 0))
+            x_cur += sz
+        strip.save(icon_out)
 
 
 def print_projected_offsets():
@@ -1678,8 +1705,28 @@ def main():
         render_previews()
         return
 
+    if "--shadow-and-tech-only" in extra_args:
+        os.makedirs(GRAPHICS_ENTITY_DIR, exist_ok=True)
+        os.makedirs(GRAPHICS_TECH_DIR, exist_ok=True)
+        render_4way_sheets(
+            None,
+            os.path.join(GRAPHICS_ENTITY_DIR, "step-sequencer-shadow.png"),
+            samples=64,
+            fast_ao=False,
+            shadow_only=True,
+        )
+        render_inventory_icon(
+            None,
+            tech_icon_out=os.path.join(GRAPHICS_TECH_DIR, "step-sequencer.png"),
+            samples=64,
+            fast_ao=False,
+        )
+        print("SHADOW_AND_TECH_COMPLETE")
+        return
+
     os.makedirs(GRAPHICS_ENTITY_DIR, exist_ok=True)
     os.makedirs(GRAPHICS_ICONS_DIR, exist_ok=True)
+    os.makedirs(GRAPHICS_TECH_DIR, exist_ok=True)
     render_4way_sheets(
         os.path.join(GRAPHICS_ENTITY_DIR, "step-sequencer.png"),
         os.path.join(GRAPHICS_ENTITY_DIR, "step-sequencer-shadow.png"),
@@ -1688,6 +1735,7 @@ def main():
     )
     render_inventory_icon(
         os.path.join(GRAPHICS_ICONS_DIR, "step-sequencer.png"),
+        tech_icon_out=os.path.join(GRAPHICS_TECH_DIR, "step-sequencer.png"),
         samples=64,
         fast_ao=False,
     )

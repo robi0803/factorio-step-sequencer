@@ -145,7 +145,8 @@ spec/
 - **Parametric Alignment:** Vanilla-matched compact 1×2 sloped gunmetal hull, independent downward-sloped input legs with outward-angled ceramic Red/Green prongs, rear output crossbar, flat horizontal `7×5` bulb display bezel, side-protruding C.P. Clare stepping-relay gear, and 4+4 top-shoulder domed LEDs.
 - **Exported Assets (under `graphics/`):**
   - `graphics/entity/step-sequencer.png` — 4-direction HR entity sprite sheet (`N/E/S/W`, `160×160 px` per frame, `scale = 0.5`).
-  - `graphics/entity/step-sequencer-shadow.png` — 4-direction single-direction shadow-catcher sheet (`draw_as_shadow = true`).
+  - `graphics/entity/step-sequencer-shadow.png` — 4-direction single-direction shadow-catcher sheet (`N/E/S/W`, `192×192 px` per frame, `scale = 0.5`, `draw_as_shadow = true`).
   - `graphics/icons/step-sequencer.png` — Bold East-facing `64×64` 4-mipmap strip (`120×64 px`, `icon_size = 64`, `icon_mipmaps = 4`) showing the glowing cyan `7×5` step-staircase glyph.
+  - `graphics/technology/step-sequencer.png` — Dedicated `256×256 px` technology icon (`icon_size = 256`).
   - `graphics/entity/step-sequencer-led.png` — `12×12 px` white radial LED glow sprite tinted at runtime via `rendering.draw_sprite` across the 4+4 shoulder LEDs (Green `1–8`, Blue `9–16`, Amber `17–24`, White `25–32`).
   - `graphics/entity/step-sequencer-screen.png` — Crisp Pillow-generated `7×5` round-bulb dot-matrix atlas (`33` frames × `30×22 px`: `0` = dim step-staircase glyph when disabled, `01`–`32` = glowing cyan 2-digit readout when active; hidden on `no_power`), updated via `LuaRenderObject` (`.sprite`, `.color`, `.target`) only on step/power/rotation changes.
