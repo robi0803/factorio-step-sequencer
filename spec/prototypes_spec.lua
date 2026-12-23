@@ -131,7 +131,7 @@ describe("prototypes.step-sequencer", function()
     assert.are.equal(50, item.stack_size)
     assert.are.equal(20000, item.weight)
     assert.are.equal("circuit-network", item.subgroup)
-    assert.are.equal("c[combinators]-e[step-sequencer]", item.order)
+    assert.are.equal("c[combinators]-ca[step-sequencer]", item.order)
     assert.are.equal("__step-sequencer__/graphics/icons/step-sequencer.png", item.icon)
     assert.are.equal(64, item.icon_size)
 
