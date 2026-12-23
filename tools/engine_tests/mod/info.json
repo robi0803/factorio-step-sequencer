@@ -1,0 +1,8 @@
+{
+  "name": "step-sequencer-tests",
+  "version": "0.0.1",
+  "title": "Step Sequencer engine tests",
+  "author": "robi0803",
+  "factorio_version": "2.1",
+  "dependencies": ["base >= 2.1", "step-sequencer"]
+}

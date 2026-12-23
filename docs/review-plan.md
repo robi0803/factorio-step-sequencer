@@ -113,6 +113,6 @@ Run the blinded 3-model council (`--blind --effort max`) sequentially in depende
 | Gate | Command / Check | Pass Criterion |
 |---|---|---|
 | **G1: Static & Unit** | `luacheck . && busted && git diff --check` | `0` warnings/errors, `100%` passing |
-| **G2: Headless Functional** | Factorio 2.1.28 `--test-scenario` (lifecycle, blueprints, paste, death/upgrade, power/brownout/Aquilo, flip/rotate, special signals) | Exit `0`, `0` prototype warnings |
+| **G2: Headless Functional** | `python3 tools/engine_tests/run.py` on Factorio 2.1.28 (lifecycle, blueprints, paste, death/upgrade, power/brownout/Aquilo, flip/rotate, special signals) | Exit `0`, `0` prototype warnings |
 | **G3: UPS & Determinism** | Factorio 2.1.28 `--benchmark` (500 sequencers @ `1t`, `--benchmark-consistency`, `--benchmark-verbose scriptUpdate`) | Matches or beats Pass 4 floor within noise band; identical checksum |
 | **G4: Release Sanity** | Save/load with open GUI + heavy-mode check + headless run against packaged zip | Zero desyncs, zero missing files |

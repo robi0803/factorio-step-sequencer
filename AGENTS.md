@@ -38,6 +38,7 @@ Factorio 2.1 (base game + optional Space Age) mod (`step-sequencer`) adding a si
 
 - **Lint:** `luacheck .`
 - **Unit tests:** `busted`
+- **Engine tests:** `python3 tools/engine_tests/run.py [group ...]` runs the mod in real headless Factorio (about 11 s; `--mod-zip` tests a packaged zip). Needs a save with a player, `ModTest.zip` by default. Run it for changes to lifecycle, blueprint, paste, undo or tick code.
 - **Render sprites (Blender CLI):** `blender --background --python assets/blender/build_sequencer.py`
 - **Local Factorio mod symlink:** `~/.factorio/mods/step-sequencer` -> repo root
 
