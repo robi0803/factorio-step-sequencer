@@ -1,5 +1,5 @@
 describe("scripts.led", function()
-  local saved_defines, saved_rendering
+  local saved_defines, saved_rendering, saved_game
   local created_objects
 
   local VALID_RENDER_KEYS = {
@@ -53,6 +53,8 @@ describe("scripts.led", function()
   before_each(function()
     saved_defines = _G.defines
     saved_rendering = _G.rendering
+    saved_game = _G.game
+    _G.game = { tick = 1 }
     created_objects = {}
 
     _G.defines = {
@@ -64,12 +66,15 @@ describe("scripts.led", function()
         return make_mock_render_object(params)
       end,
     }
+    package.loaded["scripts.power"] = nil
     package.loaded["scripts.led"] = nil
   end)
 
   after_each(function()
     _G.defines = saved_defines
     _G.rendering = saved_rendering
+    _G.game = saved_game
+    package.loaded["scripts.power"] = nil
     package.loaded["scripts.led"] = nil
   end)
 
@@ -139,7 +144,7 @@ describe("scripts.led", function()
 
     -- Unpowered state (disconnected low_power): both screen and LED dark
     entity.status = _G.defines.entity_status.low_power
-    entity.is_connected_to_electric_network = function() return false end
+    entity.electric_networks = {}
     led.sync(entry, false)
     assert.is_nil(entry.led_render_id)
     assert.is_nil(entry.screen_render_id)

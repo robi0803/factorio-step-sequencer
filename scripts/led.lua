@@ -1,8 +1,7 @@
+local power = require("scripts.power")
+
 local M = {}
 
-local STATUS_NO_POWER = defines.entity_status.no_power
-local STATUS_LOW_POWER = defines.entity_status.low_power
-local STATUS_FROZEN = defines.entity_status.frozen
 local DIR_NORTH = defines.direction.north
 local DIR_EAST = defines.direction.east
 local DIR_SOUTH = defines.direction.south
@@ -127,16 +126,7 @@ function M.sync(entry, force, is_powered)
   end
 
   if is_powered == nil then
-    local status = entity.status
-    if status == STATUS_NO_POWER or status == STATUS_FROZEN then
-      is_powered = false
-    elseif status == STATUS_LOW_POWER and entity.is_connected_to_electric_network
-      and not entity.is_connected_to_electric_network()
-    then
-      is_powered = false
-    else
-      is_powered = true
-    end
+    is_powered = power.is_powered(entity)
   end
   local step = entry.current_step or 0
   local dir = entity.direction

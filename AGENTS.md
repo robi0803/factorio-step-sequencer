@@ -17,7 +17,7 @@ Factorio 2.1 (base game + optional Space Age) mod (`step-sequencer`) adding a si
   - Reject special virtual signals (`signal-each`, `signal-anything`, `signal-everything`, and any `proto.special`) across sanitizer, runtime, and GUI.
 - **Direct Shell Output (v1):** No hidden child entities. Emit `output_signal = current_step` via `LuaArithmeticCombinatorControlBehavior` (`0 + current_step -> output_signal`, or clear output when `current_step == 0`). Guard writes with `last_emitted_step` so steady-state ticks are read-only.
 - **Strict Per-Tick Priority Chain:**
-  1. Validity & power/freeze guard via shared `runtime.is_entity_powered(entity)` (freezes `elapsed_ticks` on `no_power`, Aquilo `frozen`, or disconnected `low_power`; mild brownouts keep running; `N == 0` -> `current_step = 0`).
+  1. Validity & power/freeze guard via shared `runtime.is_entity_powered(entity)` (freezes `elapsed_ticks` on `no_power`, Aquilo `frozen`, or `low_power` when no grid delivers energy, as in a blackout or when disconnected; brownouts keep running; `N == 0` -> `current_step = 0`).
   2. Global `reset_condition` (overrides active/halted state -> `current_step = 1`, `elapsed_ticks = 0`, stop for this tick).
   3. Halted check (`current_step == 0` -> return).
   4. Active step trigger (`"circuit"` | `"time"` | `nil` hold) — **at most one transition per scan tick** (never cascade `1 -> 2 -> 3` in one tick).

@@ -94,7 +94,7 @@ On each active scan tick for a sequencer, execute strictly in order:
 
 1. **Validity & Power/Freeze Guard:**
    - If `not entity.valid`, remove entry and return.
-   - Evaluate shared `runtime.is_entity_powered(entity)`: returns `false` on `no_power`, Aquilo `frozen`, or disconnected `low_power` (`status == low_power and not entity.is_connected_to_electric_network()`), freezing `elapsed_ticks` and turning LED/screen overlays dark. Connected brownouts return `true`.
+   - Evaluate shared `runtime.is_entity_powered(entity)`: returns `false` on `no_power`, Aquilo `frozen`, or `low_power` without energy, freezing `elapsed_ticks` and turning LED/screen overlays dark. The engine reports `low_power` for a brownout, a disconnected entity and a grid whose generators have all stopped, so `scripts/power.lua` checks `flow_last_tick.total_transfer` of the entity's `electric_networks`: above `0` is a brownout and returns `true`. That lookup allocates, so it runs only while the status is `low_power`, and reads each grid once per tick.
    - If `#steps == 0`, enforce `current_step = 0`, clear output if dirty, and return.
 2. **Priority 1 — Global Reset (`reset_condition`):**
    - Evaluated regardless of `current_step` (including when `0` / halted).
@@ -155,6 +155,7 @@ scripts/
   runtime.lua           -- Factorio storage wiring, on_tick loop, entity lifecycle, blueprints, copy-paste, undo
   gui.lua               -- Custom GUI creation, instant-apply handlers, throttled live refresh
   led.lua               -- 8-LED 4-color-banked rendering.draw_sprite helper
+  power.lua             -- Shared powered check: tells brownouts from blackouts
 spec/
   *_spec.lua            -- busted unit tests: scripts/lib/ directly; runtime, GUI, LEDs and prototypes with mocks
 tools/engine_tests/

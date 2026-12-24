@@ -1,6 +1,7 @@
 describe("scripts.runtime", function()
   local saved_defines, saved_rendering, saved_storage, saved_script, saved_prototypes, saved_game
   local next_reg_num
+  local next_grid_id = 0
   local mock_surfaces
 
   local function make_mock_render_object(params)
@@ -51,7 +52,7 @@ describe("scripts.runtime", function()
       unit_number = unit_number,
       direction = opts.direction or _G.defines.direction.north,
       status = opts.status or _G.defines.entity_status.working,
-      connected = (opts.connected ~= nil) and opts.connected or true,
+      electric_networks = {},
       surface = "nauvis",
       surface_index = opts.surface_index or 1,
       force_index = opts.force_index or 1,
@@ -61,8 +62,16 @@ describe("scripts.runtime", function()
       last_read_args = nil,
     }
 
-    function entity.is_connected_to_electric_network()
-      return entity.connected
+    --- Puts the entity on one new grid per argument. Each is the energy that grid delivered in the last tick.
+    function entity.set_grids(...)
+      entity.electric_networks = {}
+      for i, energy in ipairs({ ... }) do
+        next_grid_id = next_grid_id + 1
+        entity.electric_networks[i] = {
+          id = next_grid_id,
+          parent_network = { flow_last_tick = { total_transfer = energy } },
+        }
+      end
     end
 
     function entity.to_be_deconstructed()
@@ -165,6 +174,7 @@ describe("scripts.runtime", function()
       end,
     }
 
+    package.loaded["scripts.power"] = nil
     package.loaded["scripts.led"] = nil
     package.loaded["scripts.runtime"] = nil
   end)
@@ -176,6 +186,7 @@ describe("scripts.runtime", function()
     _G.script = saved_script
     _G.prototypes = saved_prototypes
     _G.game = saved_game
+    package.loaded["scripts.power"] = nil
     package.loaded["scripts.led"] = nil
     package.loaded["scripts.runtime"] = nil
   end)
@@ -241,13 +252,17 @@ describe("scripts.runtime", function()
       assert.are.equal(1, entry.elapsed_ticks)
       assert.are.equal(1, control.param_writes)
 
-      -- Mild brownout (low_power while still connected to electric network): keeps running!
+      -- Brownout (low_power while a grid still delivers some energy): keeps running, even if another grid is dead
       entity.status = _G.defines.entity_status.low_power
-      entity.connected = true
+      entity.set_grids(0, 0.3)
       assert.is_true(runtime.is_entity_powered(entity))
 
-      -- Disconnected pole (low_power + connected=false): freezes elapsed_ticks & turns off LEDs
-      entity.connected = false
+      -- Disconnected (low_power without any grid) counts as unpowered
+      entity.set_grids()
+      assert.is_false(runtime.is_entity_powered(entity))
+
+      -- Blackout on a connected grid (low_power, no energy delivered): freezes elapsed_ticks & turns off LEDs
+      entity.set_grids(0)
       runtime.on_tick({ tick = 2 })
       assert.are.equal(1, entry.elapsed_ticks)
       assert.is_nil(entry.led_render_id)
@@ -256,7 +271,7 @@ describe("scripts.runtime", function()
 
       -- Aquilo frozen status also pauses cleanly
       entity.status = _G.defines.entity_status.frozen
-      entity.connected = true
+      entity.set_grids(1000)
       assert.is_false(runtime.is_entity_powered(entity))
 
       -- Power restored: tick 3 advances 1 -> 2, writes control.parameters once

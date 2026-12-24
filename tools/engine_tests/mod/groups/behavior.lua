@@ -38,6 +38,12 @@ T.at(0, function(state)
     state.entities[name] = entity
     state.lamps[name] = T.probe(entity)
   end
+
+  -- On a grid of its own, so that its generator can stop while everything stays connected.
+  state.generator = T.build(surface, "electric-energy-interface", -60, 50)
+  T.build(surface, "medium-electric-pole", -57.5, 50.5)
+  state.blackout = T.place(surface, -55.5, 50, T.program(THREE_TIMED))
+  T.place(surface, -53.5, 50, T.program(THREE_TIMED, { scan_interval = 15 }))
 end)
 
 local function expect(tick, name, step)
@@ -70,6 +76,26 @@ T.at(370, function(state)
   set_signal(state, 2, "signal-B", nil)
 end)
 expect(415, "halt", 2)
+
+-- A blackout on a connected grid pauses the sequence halfway through step 2. It resumes with the time that was left.
+T.at(90, function(state)
+  state.production = state.generator.power_production
+  state.generator.power_production = 0
+  state.generator.energy = 0
+end)
+T.at(100, function(state)
+  T.equal("display in a blackout", T.displayed(state.blackout), "dark")
+end)
+T.at(250, function(state)
+  T.equal("display after a long blackout", T.displayed(state.blackout), "dark")
+  state.generator.power_production = state.production
+end)
+T.at(270, function(state)
+  T.equal("step after a blackout", T.displayed(state.blackout), 2)
+end)
+T.at(295, function(state)
+  T.equal("a blackout doesn't use up step time", T.displayed(state.blackout), 3)
+end)
 
 -- Losing the electric network pauses the sequence and darkens the display; reconnecting resumes it.
 T.at(420, function(state)

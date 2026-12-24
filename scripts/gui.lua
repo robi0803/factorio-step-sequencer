@@ -1062,7 +1062,7 @@ function M.open_for_player(player, entry, scroll_step_idx)
     tooltip = { "step-sequencer.gui-scan-tooltip" },
     tags = { ss_action = "scan_interval" },
   })
-  scan_dd.style.width = 62
+  scan_dd.style.width = 78
 
   -- Native Factorio physical entity preview box (matching vanilla combinators)
   local preview_frame = content.add({
@@ -1261,7 +1261,7 @@ function M.open_for_player(player, entry, scroll_step_idx)
         selected_index = unit_idx,
         tags = { ss_action = "time_unit", ss_step = i },
       })
-      unit_dd.style.width = 52
+      unit_dd.style.width = 62
       row_time_units[i] = unit_dd
     else
       row_hold_labels[i] = trig_flow.add({

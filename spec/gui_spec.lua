@@ -103,9 +103,6 @@ describe("scripts.gui", function()
       force_index = 1,
       position = { x = unit_number, y = 0 },
     }
-    function entity.is_connected_to_electric_network()
-      return true
-    end
     function entity.get_or_create_control_behavior()
       return control
     end
@@ -180,6 +177,7 @@ describe("scripts.gui", function()
       end,
     }
 
+    package.loaded["scripts.power"] = nil
     package.loaded["scripts.led"] = nil
     package.loaded["scripts.runtime"] = nil
     package.loaded["scripts.gui"] = nil
@@ -193,6 +191,7 @@ describe("scripts.gui", function()
     _G.prototypes = saved_prototypes
     _G.game = saved_game
     _G.helpers = saved_helpers
+    package.loaded["scripts.power"] = nil
     package.loaded["scripts.led"] = nil
     package.loaded["scripts.runtime"] = nil
     package.loaded["scripts.gui"] = nil

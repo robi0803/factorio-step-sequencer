@@ -2,6 +2,7 @@ local config_lib = require("scripts.lib.config")
 local evaluator = require("scripts.lib.evaluator")
 local buckets_lib = require("scripts.lib.buckets")
 local led = require("scripts.led")
+local power = require("scripts.power")
 
 local M = {}
 
@@ -11,12 +12,10 @@ local INTERVAL_COUNT = #INTERVAL_LIST
 local eval_tick = evaluator.evaluate_tick
 local get_active_list = buckets_lib.get_active_list
 local led_sync = led.sync
+local is_entity_powered = power.is_powered
 
 local WIRE_IN_RED = defines.wire_connector_id.combinator_input_red
 local WIRE_IN_GREEN = defines.wire_connector_id.combinator_input_green
-local STATUS_NO_POWER = defines.entity_status.no_power
-local STATUS_LOW_POWER = defines.entity_status.low_power
-local STATUS_FROZEN = defines.entity_status.frozen
 local CONTROLLER_EDITOR = defines.controllers.editor
 
 -- Reusable arithmetic-combinator parameter buffer (every varying field is rewritten on each write_shell call).
@@ -62,22 +61,7 @@ local function read_signal(sig, wire)
   end
 end
 
---- Returns true if the sequencer has usable power and is not frozen (brownouts keep running;
---- disconnected residual-energy low_power, dead-grid no_power, and Aquilo frozen pause).
----@param entity LuaEntity
----@return boolean
-function M.is_entity_powered(entity)
-  local status = entity.status
-  if status == STATUS_NO_POWER or status == STATUS_FROZEN then
-    return false
-  end
-  if status == STATUS_LOW_POWER and entity.is_connected_to_electric_network
-    and not entity.is_connected_to_electric_network()
-  then
-    return false
-  end
-  return true
-end
+M.is_entity_powered = is_entity_powered
 
 --- Validates a Factorio 2.0/2.1 SignalID against loaded prototypes (strips removed-mod and special signals).
 ---@param sig table
@@ -381,10 +365,7 @@ function M.on_tick(event)
         if not entity or not entity.valid then
           M.unregister_unit_number(unit_number)
         else
-          local status = entity.status
-          local is_powered = status ~= STATUS_NO_POWER
-            and status ~= STATUS_FROZEN
-            and (status ~= STATUS_LOW_POWER or entity.is_connected_to_electric_network())
+          local is_powered = is_entity_powered(entity)
           if not is_powered or (entry.current_step == 0 and not entry.config.reset_condition) then
             if entry.last_visual_powered ~= is_powered then
               led_sync(entry, false, is_powered)

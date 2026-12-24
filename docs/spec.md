@@ -42,7 +42,7 @@ The **Step Sequencer** mod introduces a single hardware-inspired circuit entityâ
 - **Global Reset (`reset_condition`):** Optional single circuit condition. Overrides normal progression (including from halted state `0`), sets `current_step = 1` (or `0` if `N == 0`), resets `elapsed_ticks = 0`, and holds at Step `1` while continuously true.
 
 ### 3.2 Timing Guarantees
-- **Power & Freeze Guard:** When `no_power`, Aquilo `frozen`, or disconnected from any electric network (residual-energy `low_power`), evaluation is skipped, `elapsed_ticks` freezes, and LEDs/screen go dark. Mild brownouts (still connected to an active electric network) continue operating.
+- **Power & Freeze Guard:** When `no_power`, Aquilo `frozen`, disconnected, or on a grid that delivers no energy (a blackout), evaluation is skipped, `elapsed_ticks` freezes, and LEDs/screen go dark. Brownouts (the grid still delivers some energy) continue operating at full speed.
 - **At Most One Transition Per Scan Tick:** Never cascades across multiple steps in a single tick. Every step stays observable for at least one scan interval.
 - **1-Tick Output Latency:** Output changes written during tick `t` are observed by downstream combinators on tick `t + 1` (matching vanilla combinators).
 - **Single-Step Loop:** A 1-step sequence in `"loop"` mode resets `elapsed_ticks = 0` on trigger without changing the output signal.
@@ -83,7 +83,7 @@ The **Step Sequencer** mod introduces a single hardware-inspired circuit entityâ
   - `Loop` (`1 -> 2 -> 3 -> 1`) and `Halt` (`3 -> 0` output cleared, restarted by `reset_condition`).
   - `"circuit"` triggers across Red, Green, Both wires, constant vs. signal-vs-signal, and Space Age quality signals.
   - `"time"` triggers advancing accurately at configured duration; `nil` holding indefinitely until reset.
-  - Strict linear progression with no multi-step single-tick cascades; 1-tick output propagation; disconnected/`no_power`/Aquilo `frozen` freeze (while mild brownouts keep running); `current_step` tracking on reorder/delete.
+  - Strict linear progression with no multi-step single-tick cascades; 1-tick output propagation; blackout/disconnected/`no_power`/Aquilo `frozen` freeze (while brownouts keep running); `current_step` tracking on reorder/delete.
   - Global Reset priority over active steps and halted state, holding Step `1` while true.
   - Special virtual signals (`signal-each`, `signal-anything`, `signal-everything`) rejected safely across sanitizer, runtime, and GUI.
 - **Persistence & Multiplayer:**
