@@ -1,6 +1,6 @@
 # Step Sequencer
 
-Step Sequencer adds one new combinator to Factorio 2.1. It works through a list of up to 32 steps in order and outputs the number of the active step as a circuit signal. Use it for processes that must happen in sequence, such as load, process, purge, repeat, without building a ring of latches.
+Step Sequencer adds one new combinator to Factorio 2.1. It works through a list of up to 32 steps in order and outputs the number of the active step as a circuit signal. Use it for processes that must happen in order, such as making a product, emptying the pipe, then making the next one. The whole sequence is a labeled list that you can read and change at a glance.
 
 It works with the base game. Space Age is optional.
 
